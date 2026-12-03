@@ -8,7 +8,8 @@ use thiserror::Error;
 use uuid::Uuid;
 use chrono::Utc;
 
-use jotly_core::{Note, Notebook, Tag, NoteTag, Attachment, DomainResult};
+use base64::Engine;
+use jotly_core::{Note, Notebook, Tag, NoteTag, Attachment};
 
 /// The importer label shown in the UI. This is the one permitted competitor
 /// reference, denoting the .enex interoperability file format.
@@ -22,6 +23,9 @@ pub struct ImportResult {
     pub notes: Vec<Note>,
     pub note_tags: Vec<NoteTag>,
     pub attachments: Vec<Attachment>,
+    /// Decoded bytes for `attachments[i]` (same index). Empty when the source
+    /// carried no data for that resource.
+    pub attachment_bytes: Vec<Vec<u8>>,
     pub warnings: Vec<String>,
 }
 
@@ -33,6 +37,7 @@ impl Default for ImportResult {
             notes: Vec::new(),
             note_tags: Vec::new(),
             attachments: Vec::new(),
+            attachment_bytes: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -78,7 +83,7 @@ pub fn import_enex(xml: &str) -> Result<ImportResult, ImportError> {
             id: Uuid::now_v7(),
             notebook_id: None,
             title,
-            body_ydoc: content.as_bytes().to_vec(),
+            body_ydoc: enml_to_html(&content).into_bytes(),
             body_text: strip_enex_markup(&content),
             created,
             updated,
@@ -120,12 +125,22 @@ pub fn import_enex(xml: &str) -> Result<ImportResult, ImportError> {
                 .and_then(|e| e.text()).unwrap_or("attachment").to_string();
             let mime = res.descendants().find(|e| e.tag_name().name() == "mime")
                 .and_then(|e| e.text()).unwrap_or("application/octet-stream").to_string();
+            let bytes = res.children().find(|e| e.tag_name().name() == "data")
+                .and_then(|e| e.text())
+                .map(|t| {
+                    let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+                    base64::engine::general_purpose::STANDARD.decode(compact.as_bytes()).unwrap_or_default()
+                })
+                .unwrap_or_default();
+            let hash = if bytes.is_empty() { String::new() } else { blake3::hash(&bytes).to_hex().to_string() };
+            let size = bytes.len() as u64;
+            result.attachment_bytes.push(bytes);
             result.attachments.push(Attachment {
                 id: Uuid::now_v7(),
                 note_id: Some(note_id),
-                hash: String::new(),
+                hash,
                 mime,
-                size: 0,
+                size: size as _,
                 filename: fname,
                 ocr_text: None,
                 ocr_status: jotly_core::OcrStatus::Pending,
@@ -288,6 +303,76 @@ fn strip_doctype(xml: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Convert Evernote ENML to the HTML subset the editor understands:
+/// drops the XML prolog/DOCTYPE, unwraps `<en-note>`, turns `<en-todo>`
+/// lines into task-list items and `<en-media>` into an attachment marker.
+pub fn enml_to_html(enml: &str) -> String {
+    let mut s = enml.to_string();
+    // prolog + doctype
+    while let Some(i) = s.find("<?xml") {
+        match s[i..].find("?>") { Some(j) => s.replace_range(i..i + j + 2, ""), None => break }
+    }
+    while let Some(i) = s.find("<!DOCTYPE") {
+        match s[i..].find('>') { Some(j) => s.replace_range(i..i + j + 1, ""), None => break }
+    }
+    // en-note wrapper
+    if let Some(i) = s.find("<en-note") {
+        if let Some(j) = s[i..].find('>') {
+            let self_closing = s[i..i + j].ends_with('/');
+            s.replace_range(i..i + j + 1, if self_closing { "" } else { "<div>" });
+        }
+    }
+    s = s.replace("</en-note>", "</div>");
+    // en-todo → ☐ / ☑ markers (converted to task items below)
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find("<en-todo") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i..];
+        let end = after.find('>').map(|e| e + 1).unwrap_or(after.len());
+        let tag = &after[..end];
+        let checked = tag.contains("checked=\"true\"");
+        out.push_str(if checked { "\u{2611} " } else { "\u{2610} " });
+        rest = &after[end..];
+        if rest.starts_with("</en-todo>") { rest = &rest["</en-todo>".len()..]; }
+    }
+    out.push_str(rest);
+    // <div>☐ text</div>  →  task list item
+    let mut s = String::with_capacity(out.len());
+    let mut rest = out.as_str();
+    loop {
+        let a = rest.find("<div>\u{2610} ");
+        let b = rest.find("<div>\u{2611} ");
+        let i = match (a, b) { (Some(x), Some(y)) => x.min(y), (Some(x), None) | (None, Some(x)) => x, _ => break };
+        let checked = rest[i + 5..].starts_with('\u{2611}');
+        let body_start = i + 5 + '\u{2610}'.len_utf8() + 1;
+        let close = match rest[body_start..].find("</div>") { Some(c) => body_start + c, None => break };
+        let inner = &rest[body_start..close];
+        if inner.contains("<div") { s.push_str(&rest[..body_start]); rest = &rest[body_start..]; continue; }
+        s.push_str(&rest[..i]);
+        s.push_str(&format!("<ul data-type=\"taskList\"><li data-type=\"taskItem\" data-checked=\"{}\"><p>{}</p></li></ul>", checked, inner));
+        rest = &rest[close + 6..];
+    }
+    s.push_str(rest);
+    // adjacent task lists merge
+    let s = s.replace("</ul><ul data-type=\"taskList\">", "");
+    // en-media → marker
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find("<en-media") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i..];
+        let end = after.find('>').map(|e| e + 1).unwrap_or(after.len());
+        let tag = &after[..end];
+        let kind = tag.split("type=\"").nth(1).and_then(|t| t.split('"').next()).unwrap_or("file");
+        out.push_str(&format!("<p><em>[Attachment: {}]</em></p>", kind));
+        rest = &after[end..];
+        if rest.starts_with("</en-media>") { rest = &rest["</en-media>".len()..]; }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
 }
 
 fn strip_enex_markup(content: &str) -> String {

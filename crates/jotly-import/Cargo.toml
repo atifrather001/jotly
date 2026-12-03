@@ -14,6 +14,7 @@ chrono = { version = "0.4", default-features = false, features = ["serde", "cloc
 roxmltree = "0.21"
 mime_guess = "2.0"
 blake3 = "1.5"
+base64 = "0.22"
 jotly-core = { path = "../jotly-core" }
 
 [dev-dependencies]

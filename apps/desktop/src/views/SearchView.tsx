@@ -49,7 +49,7 @@ export function SearchView({ app }: { app: ReturnType<typeof useApp> }) {
   }
 
   return (
-    <main class="flex flex-col h-full p-6">
+    <section class="view" aria-label="Search"><div class="view-inner">
       <header class="mb-4">
         <h1 class="text-h1 font-700 mb-1">Search</h1>
         <div class="text-sm text-fg-muted">
@@ -81,6 +81,9 @@ export function SearchView({ app }: { app: ReturnType<typeof useApp> }) {
           </For>
         </select>
         <button class="btn btn-primary" onClick={() => runSearch()}>Search</button>
+        <Show when={searched() && hits().length > 0}>
+          <button class="btn btn-ghost" onClick={() => app.runSearch(text())}>Open in note list</button>
+        </Show>
       </div>
 
       {/* Saved searches */}
@@ -120,18 +123,17 @@ export function SearchView({ app }: { app: ReturnType<typeof useApp> }) {
         <ul class="list-none divide-y divide-border">
           <For each={hits()}>
             {(h) => (
-              <li class="p-3 cursor-pointer hover:bg-surface-2"
-                  onClick={() => {
-                    app.setView('notes');
-                    app.setSelectedNoteId(h.id);
-                  }}>
+              <li class="p-3 cursor-pointer hover-bg-surface-2" style={{ "border-bottom": "1px solid var(--border)" }}
+                  onClick={() => app.openNote(h.id)}>
                 <div class="font-medium text-sm">{h.title || 'Untitled'}</div>
-                <div class="text-caption text-fg-muted">score {h.score.toFixed(2)}</div>
+                <div class="text-sm text-fg-muted" style={{ overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                  {(app.notes().find((n) => n.id === h.id)?.body_text ?? '').replace(/\s+/g, ' ').slice(0, 160)}
+                </div>
               </li>
             )}
           </For>
         </ul>
       </div>
-    </main>
+    </div></section>
   );
 }

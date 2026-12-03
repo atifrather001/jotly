@@ -1,7 +1,9 @@
 import { createSignal, For, Show, onMount } from 'solid-js';
-import { useApp } from '../stores/app';
+import type { App } from '../stores/app';
+import { errorMessage, isTauri } from '../lib/api';
 
-export function SettingsView({ app }: { app: ReturnType<typeof useApp> }) {
+export function SettingsView(props: { app: App }) {
+  const app = props.app;
   const [backups, setBackups] = createSignal<{ path: string; created_at: string; size: number }[]>([]);
   const [hash, setHash] = createSignal('');
   const [msg, setMsg] = createSignal<string | null>(null);
@@ -27,7 +29,7 @@ export function SettingsView({ app }: { app: ReturnType<typeof useApp> }) {
       setPass('');
       setMsg('Library unlocked.');
     } catch (e) {
-      setMsg(String(e));
+      setMsg(errorMessage(e));
     }
   }
 
@@ -36,7 +38,7 @@ export function SettingsView({ app }: { app: ReturnType<typeof useApp> }) {
       await app.lockLibrary();
       setMsg('Library locked.');
     } catch (e) {
-      setMsg(String(e));
+      setMsg(errorMessage(e));
     }
   }
 
@@ -45,7 +47,7 @@ export function SettingsView({ app }: { app: ReturnType<typeof useApp> }) {
       setBackups(await app.listBackups());
       setHash(await app.logicalDbHash());
     } catch (e) {
-      setMsg(String(e));
+      setMsg(errorMessage(e));
     }
   }
 
@@ -58,37 +60,44 @@ export function SettingsView({ app }: { app: ReturnType<typeof useApp> }) {
       setMsg(`Backup written: ${b.path}`);
       await refresh();
     } catch (e) {
-      setMsg(String(e));
+      setMsg(errorMessage(e));
     } finally {
       setBusy(false);
     }
   }
 
-  async function onImportFile(files: FileList | null) {
+  async function onImportFile(input: HTMLInputElement) {
+    const files = input.files;
     if (!files || files.length === 0) return;
-    const file = files[0];
-    const xml = await file.text();
     setBusy(true);
     try {
-      const summary = await app.importEnex(xml);
-      setMsg(`Imported ${summary.notes} notes, ${summary.tags} tags, ${summary.attachments} attachments.`);
-      await app.loadNotes();
+      let notes = 0, tags = 0, attachments = 0;
+      const warnings: string[] = [];
+      for (const file of Array.from(files)) {
+        const xml = await file.text();
+        // Evernote exports one notebook per .enex file; use its name as the notebook.
+        const stem = file.name.replace(/\.enex$/i, '').trim() || 'Imported';
+        const r = await app.importEnex(xml, stem);
+        notes += r.notes; tags += r.tags; attachments += r.attachments;
+        warnings.push(...(r.warnings ?? []));
+      }
+      setMsg(`Imported ${notes} note${notes === 1 ? '' : 's'}, ${tags} tag${tags === 1 ? '' : 's'}, ${attachments} attachment${attachments === 1 ? '' : 's'}.` + (warnings.length ? ` ${warnings.length} warning(s): ${warnings.slice(0, 3).join('; ')}` : ''));
+      app.toast('Import complete', 'success');
     } catch (e) {
-      setMsg(String(e));
+      setMsg(errorMessage(e));
     } finally {
+      input.value = '';
       setBusy(false);
     }
   }
 
-  async function doExportJson() {
-    const path = prompt('Export JSON backup to path:', 'jotly-backup.json');
-    if (!path) return;
+  async function doExportLibrary(format: 'json' | 'enex') {
     setBusy(true);
     try {
-      await app.exportJsonBackup(path);
-      setMsg(`Exported JSON backup to ${path}`);
+      const path = await app.exportLibrary(format);
+      setMsg(`Library exported to ${path}`);
     } catch (e) {
-      setMsg(String(e));
+      setMsg(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -101,11 +110,20 @@ export function SettingsView({ app }: { app: ReturnType<typeof useApp> }) {
   }
 
   return (
-    <main class="flex flex-col h-full p-6 overflow-y-auto">
+    <section class="view" aria-label="Settings">
+      <div class="view-inner">
       <header class="mb-6">
         <h1 class="text-h1 font-700 mb-1">Settings</h1>
         <div class="text-sm text-fg-muted">Import, export, backups and library info.</div>
       </header>
+
+      <section class="card mb-4">
+        <div class="font-medium text-sm mb-2">Appearance</div>
+        <div class="flex gap-2">
+          <button class={`btn btn-sm ${app.theme() === 'dark' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => app.setTheme('dark')}>Dark</button>
+          <button class={`btn btn-sm ${app.theme() === 'light' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => app.setTheme('light')}>Light</button>
+        </div>
+      </section>
 
       <Show when={msg()}>
         <div class="card mb-4 text-sm">{msg()}</div>
@@ -164,17 +182,21 @@ export function SettingsView({ app }: { app: ReturnType<typeof useApp> }) {
       <section class="card mb-4">
         <div class="font-medium text-sm mb-2">Import</div>
         <label class="btn btn-sm btn-ghost" style={{ cursor: 'pointer' }}>
-          Import from .enex file
-          <input type="file" accept=".enex" style={{ display: 'none' }}
-                 onChange={(e) => onImportFile(e.currentTarget.files)} />
+          Import from Evernote (.enex)
+          <input type="file" accept=".enex" multiple style={{ display: 'none' }}
+                 onChange={(e) => onImportFile(e.currentTarget)} />
         </label>
-        <div class="text-caption text-fg-muted mt-2">Notes, tags and attachment metadata are preserved.</div>
+        <div class="text-caption text-fg-muted mt-2">Each file becomes a notebook named after the file. Formatting, tags, checklists and attachments are kept. You can pick several files at once.</div>
       </section>
 
       <section class="card mb-4">
         <div class="font-medium text-sm mb-2">Export</div>
         <div class="flex gap-2">
-          <button class="btn btn-sm btn-ghost" onClick={doExportJson} disabled={busy()}>Export JSON backup</button>
+          <button class="btn btn-sm btn-ghost" onClick={() => doExportLibrary('enex')} disabled={busy()}>Export all notes (.enex)</button>
+          <button class="btn btn-sm btn-ghost" onClick={() => doExportLibrary('json')} disabled={busy()}>Export JSON backup</button>
+        </div>
+        <div class="text-caption text-fg-muted mt-2">
+          {isTauri() ? 'Files are saved to Downloads/Jotly.' : 'Demo mode: exports are simulated. Run the desktop app to write real files.'}
         </div>
       </section>
 
@@ -198,6 +220,7 @@ export function SettingsView({ app }: { app: ReturnType<typeof useApp> }) {
           </Show>
         </ul>
       </section>
-    </main>
+      </div>
+    </section>
   );
 }

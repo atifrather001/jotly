@@ -1,5 +1,7 @@
-import { createSignal, Show, onMount } from 'solid-js';
-import { useApp } from '../stores/app';
+import { createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+import type { App, NoteVersion } from '../stores/app';
+import { RichEditor } from '../components/Editor';
+import { Dropdown } from '../components/Overlays';
 import { AttachmentPanel } from '../components/AttachmentPanel';
 import { AudioRecorder } from '../components/AudioRecorder';
 import { SketchPad } from '../components/SketchPad';
@@ -7,89 +9,524 @@ import { ShareDialog } from '../components/ShareDialog';
 import { PresenceBar } from '../components/PresenceBar';
 import { CommentsPanel } from '../components/CommentsPanel';
 import { AiPanel } from '../components/AiPanel';
+import { errorMessage } from '../lib/api';
+import {
+  IconBook, IconChevron, IconCopy, IconDownload, IconHistory, IconLock, IconMessage, IconMore,
+  IconPaperclip, IconShare, IconSparkle, IconStar, IconTag, IconTrash, IconX,
+} from '../components/Icons';
 
-export function NoteEditor({ app }: { app: ReturnType<typeof useApp> }) {
-  const [sharing, setSharing] = createSignal(false);
+type Panel = null | 'attachments' | 'history' | 'comments' | 'ai';
+
+const SAVE_DEBOUNCE_MS = 600;
+const SNAPSHOT_EVERY_MS = 5 * 60 * 1000;
+
+export function NoteEditor(props: { app: App }) {
+  const app = props.app;
   const [aiOn, setAiOn] = createSignal(false);
-
   onMount(async () => {
     try {
-      const s = await app.aiGetSettings();
-      setAiOn(s.enabled);
+      setAiOn((await app.aiGetSettings()).enabled);
     } catch {
       /* AI is optional */
     }
   });
 
   return (
-    <div class="note-editor flex flex-col h-full p-6">
+    <div class="note-editor">
       <Show
-        when={app.selectedNote()}
+        when={app.selectedNote() ? app.selectedNoteId() : null}
+        keyed
         fallback={
-          <div class="flex-1 flex flex-col items-center justify-center text-fg-muted">
-            <div>Select a note to edit</div>
+          <div class="empty-state">
+            <IconBook size={36} />
+            <div>Select a note, or create a new one.</div>
+            <button class="btn btn-primary" onClick={() => app.createNote('', '')}>
+              New note
+            </button>
           </div>
         }
       >
-        {(note) => (
-          <>
-            <div class="flex items-center justify-between mb-1">
-              <PresenceBar app={app} noteId={note().id} />
-              <button class="btn btn-sm btn-ghost" onClick={() => setSharing(true)}>
-                Share
+        {(nid: string) => <NoteEditorInner app={app} noteId={nid} aiOn={aiOn()} />}
+      </Show>
+    </div>
+  );
+}
+
+function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
+  const app = props.app;
+  const id = props.noteId;
+  const note = () => app.notes().find((n) => n.id === id);
+  const [panel, setPanel] = createSignal<Panel>(null);
+  const [sharing, setSharing] = createSignal(false);
+  const [title, setTitle] = createSignal(note()?.title ?? '');
+  const [content, { refetch: refetchContent }] = createResource(() => app.getNoteContent(id));
+
+  // pending edits, flushed by debounce, on note switch and on unmount
+  let pendingHtml: string | null = null;
+  let pendingText = '';
+  let titleDirty = false;
+  let timer: number | undefined;
+  let lastSnapshot = Date.now();
+  let changedSinceSnapshot = false;
+
+  async function flush() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (pendingHtml === null && !titleDirty) return;
+    const n = note();
+    if (!n) return;
+    const html = pendingHtml ?? content()?.html ?? '';
+    const text = pendingHtml !== null ? pendingText : n.body_text;
+    pendingHtml = null;
+    titleDirty = false;
+    await app.saveNoteContent(id, title(), html, text);
+    changedSinceSnapshot = true;
+    if (Date.now() - lastSnapshot > SNAPSHOT_EVERY_MS) await snapshot();
+  }
+  async function snapshot() {
+    if (!changedSinceSnapshot) return;
+    try {
+      await app.snapshotNote(id);
+      lastSnapshot = Date.now();
+      changedSinceSnapshot = false;
+    } catch {
+      /* versioning is best-effort */
+    }
+  }
+  function schedule() {
+    app.setSaveState('saving');
+    if (timer) clearTimeout(timer);
+    timer = window.setTimeout(flush, SAVE_DEBOUNCE_MS);
+  }
+  const beforeUnload = () => void flush();
+  window.addEventListener('beforeunload', beforeUnload);
+  onCleanup(() => {
+    window.removeEventListener('beforeunload', beforeUnload);
+    void flush().then(snapshot);
+  });
+
+  const notebookName = createMemo(() => app.notebooks().find((n) => n.id === note()?.notebook_id)?.name ?? 'No notebook');
+  const noteTags = createMemo(() => app.noteTagIds(id).map((tid) => app.tags().find((t) => t.id === tid)).filter(Boolean));
+
+  async function addTag(name: string) {
+    const clean = name.trim().replace(/^#/, '');
+    if (!clean) return;
+    const tag = await app.createTag(clean);
+    const ids = app.noteTagIds(id);
+    if (!ids.includes(tag.id)) await app.setNoteTags(id, [...ids, tag.id]);
+  }
+
+  async function doExport(format: 'md' | 'html' | 'enex' | 'pdf' | 'txt') {
+    await flush();
+    try {
+      const path = await app.exportNote(id, format);
+      app.toast(`Exported to ${path}`, 'success');
+    } catch (e) {
+      app.fail('Export failed', e);
+    }
+  }
+
+  async function doEncrypt() {
+    await flush();
+    const ok = await app.confirmAction('Encrypt this note?', {
+      message: 'The note body is encrypted with your library passphrase and becomes read-only until you decrypt it. Search will no longer see its contents.',
+      confirmLabel: 'Encrypt',
+    });
+    if (!ok) return;
+    try {
+      await app.encryptNote(id);
+      await refetchContent();
+      app.toast('Note encrypted', 'success');
+    } catch (e) {
+      app.fail('Could not encrypt', e);
+    }
+  }
+  async function doDecrypt() {
+    try {
+      await app.decryptNote(id);
+      await refetchContent();
+      app.toast('Note decrypted', 'success');
+    } catch (e) {
+      app.fail('Could not decrypt', e);
+    }
+  }
+
+  async function doTrash() {
+    await flush();
+    await app.deleteNote(id);
+  }
+
+  const encrypted = () => !!(note()?.encrypted || content()?.encrypted);
+  const saveLabel = () => {
+    const s = app.saveState();
+    return s === 'saving' ? 'Saving…' : s === 'saved' ? 'Saved' : s === 'error' ? 'Not saved' : '';
+  };
+
+  return (
+    <div class="flex" style={{ flex: '1', 'min-height': '0', 'min-width': '0' }}>
+      <div class="flex flex-col" style={{ flex: '1', 'min-width': '0' }}>
+        {/* Top bar: notebook, tags, actions */}
+        <div class="editor-topbar">
+          <Dropdown
+            align="left"
+            trigger={(toggle) => (
+              <button class="btn btn-sm btn-ghost" onClick={toggle} title="Move to notebook" aria-label={`Notebook: ${notebookName()}`}>
+                <IconBook size={14} /> <span style={{ 'max-width': '160px', overflow: 'hidden', 'text-overflow': 'ellipsis' }}>{notebookName()}</span>
+                <IconChevron size={12} />
               </button>
-            </div>
-            <div class="flex flex-col gap-2 mb-4">
-              <h1
-                class="text-h1 font-700 tracking-heading mb-1"
-                contentEditable={true}
-                onInput={(e) => {
-                  const val = (e.target as HTMLElement).innerText;
-                  app.updateNote(note().id, val, note().body_text, note().notebook_id, note().pinned);
-                }}
-                innerText={note().title || 'Untitled'}
-              ></h1>
-              <div class="flex items-center gap-4 text-xs text-fg-muted">
-                <span>{new Date(note().updated).toLocaleString()}</span>
-                <span>{note().notebook_id ? 'In notebook' : 'No notebook'}</span>
-                <button class="btn btn-sm btn-ghost" onClick={() => app.setPinned(note().id, !note().pinned)}>
-                  {note().pinned ? 'Unpin' : 'Pin'}
-                </button>
-                <button class="btn btn-sm btn-ghost" onClick={() => app.deleteNote(note().id)}>
-                  Move to trash
-                </button>
-                <button class="btn btn-sm btn-ghost" onClick={() => app.encryptNote(note().id)}>
-                  Encrypt
-                </button>
-                <button class="btn btn-sm btn-ghost" onClick={() => app.decryptNote(note().id)}>
-                  Decrypt
+            )}
+          >
+            {(close) => (
+              <div style={{ 'max-height': '320px', 'overflow-y': 'auto' }}>
+                <For each={app.notebooks()}>
+                  {(nb) => (
+                    <button
+                      class="menu-item"
+                      onClick={async () => {
+                        close();
+                        await flush();
+                        await app.moveNote(id, nb.id);
+                      }}
+                    >
+                      <IconBook size={14} /> <span class="flex-1">{nb.name}</span>
+                      <Show when={nb.id === note()?.notebook_id}>✓</Show>
+                    </button>
+                  )}
+                </For>
+                <div class="menu-sep" />
+                <button
+                  class="menu-item"
+                  onClick={async () => {
+                    close();
+                    const name = await app.promptText('New notebook', { placeholder: 'Notebook name', confirmLabel: 'Create and move' });
+                    if (!name) return;
+                    const nb = await app.createNotebook(name);
+                    await flush();
+                    await app.moveNote(id, nb.id);
+                  }}
+                >
+                  + New notebook…
                 </button>
               </div>
+            )}
+          </Dropdown>
+
+          <div class="flex items-center" style={{ gap: '6px', 'flex-wrap': 'wrap', flex: '1', 'min-width': '0' }}>
+            <For each={noteTags()}>
+              {(t) => (
+                <span class="chip">
+                  <IconTag size={11} /> {t!.name}
+                  <button aria-label={`Remove tag ${t!.name}`} onClick={() => app.setNoteTags(id, app.noteTagIds(id).filter((x) => x !== t!.id))}>
+                    <IconX size={11} />
+                  </button>
+                </span>
+              )}
+            </For>
+            <TagAdder app={app} existing={app.noteTagIds(id)} onAdd={addTag} />
+          </div>
+
+          <span class="save-state" aria-live="polite">{saveLabel()}</span>
+          <PresenceBar app={app} noteId={id} />
+          <button
+            class="icon-btn"
+            classList={{ active: !!note()?.pinned }}
+            title={note()?.pinned ? 'Remove from shortcuts' : 'Add to shortcuts'}
+            aria-label={note()?.pinned ? 'Remove from shortcuts' : 'Add to shortcuts'}
+            onClick={async () => {
+              await flush();
+              await app.setPinned(id, !note()?.pinned);
+            }}
+          >
+            <IconStar />
+          </button>
+          <button class="icon-btn" classList={{ active: panel() === 'attachments' }} title="Attachments" aria-label="Attachments" onClick={() => setPanel(panel() === 'attachments' ? null : 'attachments')}>
+            <IconPaperclip />
+          </button>
+          <button class="icon-btn" classList={{ active: panel() === 'history' }} title="Version history" aria-label="Version history" onClick={async () => { await flush(); await snapshot(); setPanel(panel() === 'history' ? null : 'history'); }}>
+            <IconHistory />
+          </button>
+          <button class="icon-btn" classList={{ active: panel() === 'comments' }} title="Comments" aria-label="Comments" onClick={() => setPanel(panel() === 'comments' ? null : 'comments')}>
+            <IconMessage />
+          </button>
+          <Show when={props.aiOn}>
+            <button class="icon-btn" classList={{ active: panel() === 'ai' }} title="AI assistant" aria-label="AI assistant" onClick={() => setPanel(panel() === 'ai' ? null : 'ai')}>
+              <IconSparkle />
+            </button>
+          </Show>
+          <button class="icon-btn" title="Share" aria-label="Share" onClick={() => setSharing(true)}>
+            <IconShare />
+          </button>
+          <Dropdown
+            trigger={(toggle) => (
+              <button class="icon-btn" title="More actions" aria-label="More actions" onClick={toggle}>
+                <IconMore />
+              </button>
+            )}
+          >
+            {(close) => (
+              <>
+                <button class="menu-item" onClick={async () => { close(); await flush(); await app.duplicateNote(id); }}>
+                  <IconCopy size={14} /> Duplicate
+                </button>
+                <button
+                  class="menu-item"
+                  onClick={async () => {
+                    close();
+                    await flush();
+                    const name = await app.promptText('Save as template', { value: note()?.title || 'My template', confirmLabel: 'Save template' });
+                    if (!name) return;
+                    try {
+                      await app.saveNoteAsTemplate(id, name);
+                      await app.loadTemplates();
+                      app.toast('Template saved', 'success');
+                    } catch (e) {
+                      app.fail('Could not save template', e);
+                    }
+                  }}
+                >
+                  <IconCopy size={14} /> Save as template
+                </button>
+                <div class="menu-sep" />
+                <div class="nav-heading" style={{ padding: '4px 10px' }}>Export</div>
+                <button class="menu-item" onClick={() => { close(); doExport('pdf'); }}><IconDownload size={14} /> PDF</button>
+                <button class="menu-item" onClick={() => { close(); doExport('md'); }}><IconDownload size={14} /> Markdown</button>
+                <button class="menu-item" onClick={() => { close(); doExport('html'); }}><IconDownload size={14} /> HTML</button>
+                <button class="menu-item" onClick={() => { close(); doExport('enex'); }}><IconDownload size={14} /> Evernote (.enex)</button>
+                <button class="menu-item" onClick={() => { close(); doExport('txt'); }}><IconDownload size={14} /> Plain text</button>
+                <div class="menu-sep" />
+                <Show
+                  when={encrypted()}
+                  fallback={<button class="menu-item" onClick={() => { close(); doEncrypt(); }}><IconLock size={14} /> Encrypt note</button>}
+                >
+                  <button class="menu-item" onClick={() => { close(); doDecrypt(); }}><IconLock size={14} /> Decrypt note</button>
+                </Show>
+                <button class="menu-item danger" onClick={() => { close(); doTrash(); }}>
+                  <IconTrash size={14} /> Move to trash
+                </button>
+              </>
+            )}
+          </Dropdown>
+        </div>
+
+        <Switch>
+          <Match when={content.loading}>
+            <div class="empty-state">Loading…</div>
+          </Match>
+          <Match when={content.error}>
+            <div class="empty-state">Could not open this note: {errorMessage(content.error)}</div>
+          </Match>
+          <Match when={encrypted()}>
+            <div class="editor-scroll">
+              <div class="editor-inner">
+                <h1 class="title-input">{note()?.title || 'Untitled'}</h1>
+                <div class="card flex flex-col items-center gap-2" style={{ 'margin-top': '24px', padding: '32px' }}>
+                  <IconLock size={28} />
+                  <div style={{ 'font-weight': 600 }}>This note is encrypted</div>
+                  <div class="text-sm text-fg-muted text-center">Its contents are protected with your library passphrase. Decrypt it to view and edit.</div>
+                  <button class="btn btn-primary" style={{ 'margin-top': '8px' }} onClick={doDecrypt}>
+                    Decrypt note
+                  </button>
+                </div>
+              </div>
             </div>
+          </Match>
+          <Match when={content()}>
+            {(c) => (
+              <RichEditor
+                html={c().html}
+                placeholder="Start writing, or type a checklist with [ ] …"
+                onChange={(html, text) => {
+                  pendingHtml = html;
+                  pendingText = text;
+                  schedule();
+                }}
+                requestLink={(cur) => app.promptText('Link', { value: cur, placeholder: 'https://example.com', message: 'Leave empty to remove the link.', confirmLabel: 'Apply' }).then((v) => (v === null && cur ? null : v ?? null))}
+                onError={(m) => app.toast(m, 'error')}
+                header={
+                  <>
+                    <input
+                      class="title-input"
+                      placeholder="Title"
+                      aria-label="Note title"
+                      value={title()}
+                      onInput={(e) => {
+                        setTitle(e.currentTarget.value);
+                        titleDirty = true;
+                        schedule();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          (e.currentTarget.closest('.editor-inner')?.querySelector('.ProseMirror') as HTMLElement | null)?.focus();
+                        }
+                      }}
+                    />
+                    <div class="text-caption text-fg-muted" style={{ margin: '2px 0 18px' }}>
+                      Edited {new Date(note()?.updated ?? Date.now()).toLocaleString()}
+                      <Show when={note()?.created}> · Created {new Date(note()!.created!).toLocaleDateString()}</Show>
+                    </div>
+                  </>
+                }
+              />
+            )}
+          </Match>
+        </Switch>
+      </div>
 
-            <div
-              class="flex-1 overflow-y-auto border border-border rounded-lg p-4 bg-surface text-sm leading-relaxed"
-              contentEditable={true}
-              onInput={(e) => {
-                const val = (e.target as HTMLElement).innerText;
-                app.updateNote(note().id, note().title, val, note().notebook_id, note().pinned);
-              }}
-              innerHTML={note().body_text.replace(/\n/g, '<br>') || '<span class="text-fg-muted">Start writing…</span>'}
-            ></div>
+      <Show when={panel()}>
+        <aside class="side-panel" aria-label="Note details">
+          <div class="flex items-center justify-between" style={{ 'margin-bottom': '12px' }}>
+            <div class="section-title" style={{ margin: 0 }}>
+              {{ attachments: 'Attachments', history: 'Version history', comments: 'Comments', ai: 'AI assistant' }[panel()!]}
+            </div>
+            <button class="icon-btn" aria-label="Close panel" onClick={() => setPanel(null)}>
+              <IconX />
+            </button>
+          </div>
+          <Switch>
+            <Match when={panel() === 'attachments'}>
+              <AttachmentPanel app={app} noteId={id} />
+              <AudioRecorder app={app} noteId={id} />
+              <SketchPad app={app} noteId={id} />
+            </Match>
+            <Match when={panel() === 'history'}>
+              <VersionHistory app={app} noteId={id} />
+            </Match>
+            <Match when={panel() === 'comments'}>
+              <CommentsPanel app={app} noteId={id} />
+            </Match>
+            <Match when={panel() === 'ai'}>
+              <AiPanel app={app} noteId={id} />
+            </Match>
+          </Switch>
+        </aside>
+      </Show>
 
-            <CommentsPanel app={app} noteId={note().id} />
-            <Show when={aiOn()}>
-              <AiPanel app={app} noteId={note().id} />
-            </Show>
-            <AttachmentPanel app={app} noteId={note().id} />
-            <AudioRecorder app={app} noteId={note().id} />
-            <SketchPad app={app} noteId={note().id} />
+      <Show when={sharing()}>
+        <ShareDialog app={app} noteId={id} onClose={() => setSharing(false)} />
+      </Show>
+    </div>
+  );
+}
 
-            <Show when={sharing()}>
-              <ShareDialog app={app} noteId={note().id} onClose={() => setSharing(false)} />
-            </Show>
-          </>
-        )}
+function TagAdder(props: { app: App; existing: string[]; onAdd: (name: string) => Promise<void> }) {
+  const [open, setOpen] = createSignal(false);
+  const [q, setQ] = createSignal('');
+  let input: HTMLInputElement | undefined;
+  const suggestions = createMemo(() => {
+    const s = q().trim().toLowerCase().replace(/^#/, '');
+    return props.app
+      .tags()
+      .filter((t) => !props.existing.includes(t.id) && (!s || t.name.toLowerCase().includes(s)))
+      .slice(0, 8);
+  });
+  async function add(name: string) {
+    await props.onAdd(name);
+    setQ('');
+    input?.focus();
+  }
+  return (
+    <Show
+      when={open()}
+      fallback={
+        <button class="chip" style={{ cursor: 'pointer', color: 'var(--fg-muted)' }} onClick={() => { setOpen(true); queueMicrotask(() => input?.focus()); }}>
+          <IconTag size={11} /> Add tag
+        </button>
+      }
+    >
+      <div style={{ position: 'relative' }}>
+        <input
+          ref={input}
+          class="input input-sm"
+          style={{ width: '150px', height: '24px' }}
+          placeholder="Tag name"
+          aria-label="Add tag"
+          value={q()}
+          onInput={(e) => setQ(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && q().trim()) {
+              e.preventDefault();
+              add(q());
+            } else if (e.key === 'Escape') {
+              setOpen(false);
+              setQ('');
+            }
+          }}
+          onBlur={() => setTimeout(() => { setOpen(false); setQ(''); }, 150)}
+        />
+        <Show when={suggestions().length > 0}>
+          <div class="menu" style={{ left: '0' }}>
+            <For each={suggestions()}>
+              {(t) => (
+                <button class="menu-item" onMouseDown={(e) => e.preventDefault()} onClick={() => add(t.name)}>
+                  <IconTag size={12} /> {t.name}
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+function VersionHistory(props: { app: App; noteId: string }) {
+  const [versions, { refetch }] = createResource(() => props.app.listNoteVersions(props.noteId));
+  const sorted = () => (versions() ?? []).slice().sort((a: NoteVersion, b: NoteVersion) => b.created.localeCompare(a.created));
+  return (
+    <div class="flex flex-col gap-2">
+      <button
+        class="btn btn-sm btn-ghost"
+        onClick={async () => {
+          try {
+            await props.app.snapshotNote(props.noteId);
+            refetch();
+            props.app.toast('Snapshot saved', 'success');
+          } catch (e) {
+            props.app.fail('Could not save snapshot', e);
+          }
+        }}
+      >
+        Save snapshot now
+      </button>
+      <Show when={!versions.loading} fallback={<div class="text-sm text-fg-muted">Loading…</div>}>
+        <Show when={sorted().length > 0} fallback={<div class="text-sm text-fg-muted">No versions yet. Snapshots are saved automatically while you edit.</div>}>
+          <For each={sorted()}>
+            {(v) => (
+              <div class="card flex items-center justify-between" style={{ padding: '8px 10px' }}>
+                <div>
+                  <div class="text-sm" style={{ 'font-weight': 600 }}>{new Date(v.created).toLocaleString()}</div>
+                  <div class="text-caption text-fg-muted">{(v.snapshot_len / 1024).toFixed(1)} KB</div>
+                </div>
+                <button
+                  class="btn btn-sm btn-ghost"
+                  onClick={async () => {
+                    const ok = await props.app.confirmAction('Restore this version?', {
+                      message: 'The current content is replaced. A snapshot of it is kept first so you can go back.',
+                      confirmLabel: 'Restore',
+                    });
+                    if (!ok) return;
+                    try {
+                      await props.app.snapshotNote(props.noteId);
+                      await props.app.restoreNoteVersion(v.id);
+                      // reopen the note so the editor reloads restored content
+                      const nid = props.noteId;
+                      props.app.setSelectedNoteId(null);
+                      queueMicrotask(() => props.app.setSelectedNoteId(nid));
+                      props.app.toast('Version restored', 'success');
+                    } catch (e) {
+                      props.app.fail('Could not restore version', e);
+                    }
+                  }}
+                >
+                  Restore
+                </button>
+              </div>
+            )}
+          </For>
+        </Show>
       </Show>
     </div>
   );

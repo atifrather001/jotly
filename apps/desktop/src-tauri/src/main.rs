@@ -111,6 +111,7 @@ fn main() {
             commands::empty_trash,
             commands::list_note_tag_pairs,
             commands::export_note_cmd,
+            commands::export_library_cmd,
             // saved searches / structured search
             commands::list_saved_searches,
             commands::create_saved_search,

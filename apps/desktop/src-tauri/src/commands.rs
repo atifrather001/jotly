@@ -719,6 +719,45 @@ pub fn export_note_cmd(
     Ok(path.display().to_string())
 }
 
+
+/// Export the whole library to Downloads/Jotly as `json` (full backup) or
+/// `enex` (all notes with tags). Returns the written file path.
+#[tauri::command]
+pub fn export_library_cmd(app: tauri::AppHandle, state: State<'_, AppState>, format: String) -> Result<String, String> {
+    use jotly_store::{NoteRepo, NoteTagRepo, NotebookRepo, TagRepo};
+    use tauri::Manager;
+    let conn = open_db(&state)?;
+    let notes: Vec<_> = NoteRepo::new(&conn).list().map_err(|e| e.to_string())?
+        .into_iter().filter(|n| !n.encrypted).collect();
+    let base = app.path().download_dir().or_else(|_| app.path().document_dir()).map_err(|e| e.to_string())?;
+    let dir = base.join("Jotly");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+    match format.as_str() {
+        "json" => {
+            let notebooks = NotebookRepo::new(&conn).list().map_err(|e| e.to_string())?;
+            let tags = TagRepo::new(&conn).list().map_err(|e| e.to_string())?;
+            let path = dir.join(format!("jotly-backup-{stamp}.json"));
+            jotly_export::export_json_backup(&notes, &notebooks, &tags, &path).map_err(|e| e.to_string())?;
+            Ok(path.display().to_string())
+        }
+        "enex" => {
+            let tags = TagRepo::new(&conn).list().map_err(|e| e.to_string())?;
+            let names: std::collections::HashMap<EntityId, String> = tags.into_iter().map(|t| (t.id, t.name)).collect();
+            let nt = NoteTagRepo::new(&conn);
+            let mut by_note = std::collections::HashMap::new();
+            for n in &notes {
+                let ids = nt.tags_for_note(n.id).map_err(|e| e.to_string())?;
+                by_note.insert(n.id, ids.iter().filter_map(|i| names.get(i).cloned()).collect::<Vec<_>>());
+            }
+            let path = dir.join(format!("jotly-export-{stamp}.enex"));
+            jotly_export::export_notes_enex(&notes, &by_note, &path).map_err(|e| e.to_string())?;
+            Ok(path.display().to_string())
+        }
+        other => Err(format!("unsupported library export format: {other}")),
+    }
+}
+
 // ── Note tags listing ─────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -1452,28 +1491,83 @@ pub struct ImportSummary {
     pub warnings: Vec<String>,
 }
 
-/// Import an `.enex` file, persisting notes/tags/links.
+/// Import an `.enex` file, persisting notes, tags (merged by name with
+/// existing tags) and attachment bytes. When `notebook_name` is given, the
+/// notes go into that notebook (created if it does not exist).
 #[tauri::command]
-pub fn import_enex_cmd(state: State<'_, AppState>, xml: String) -> Result<ImportSummary, String> {
-    use jotly_store::{NoteRepo, NoteTagRepo, TagRepo};
-    let result = jotly_import::import_enex(&xml).map_err(|e| e.to_string())?;
+pub fn import_enex_cmd(state: State<'_, AppState>, xml: String, notebook_name: Option<String>) -> Result<ImportSummary, String> {
+    use jotly_store::{AttachmentRepo, NoteRepo, NoteTagRepo, NotebookRepo, TagRepo};
+    let mut result = jotly_import::import_enex(&xml).map_err(|e| e.to_string())?;
     let conn = open_db(&state)?;
     let note_repo = NoteRepo::new(&conn);
     let tag_repo = TagRepo::new(&conn);
     let nt_repo = NoteTagRepo::new(&conn);
+
+    // Target notebook.
+    let nb_id = match notebook_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+        Some(name) => {
+            let nb_repo = NotebookRepo::new(&conn);
+            let existing = nb_repo.list().map_err(|e| e.to_string())?
+                .into_iter().find(|n| n.name.eq_ignore_ascii_case(&name) && n.deleted_at.is_none());
+            match existing {
+                Some(nb) => Some(nb.id),
+                None => {
+                    let now = chrono::Utc::now();
+                    let nb = jotly_core::Notebook { id: EntityId::now_v7(), name, stack: None, parent_id: None, color: None, created: now, updated: now, deleted_at: None };
+                    nb_repo.insert(&nb).map_err(|e| e.to_string())?;
+                    Some(nb.id)
+                }
+            }
+        }
+        None => None,
+    };
+
+    // Merge tags with existing ones by (case-insensitive) name.
+    let existing: std::collections::HashMap<String, EntityId> = tag_repo.list().map_err(|e| e.to_string())?
+        .into_iter().filter(|t| t.deleted_at.is_none()).map(|t| (t.name.to_lowercase(), t.id)).collect();
+    let mut remap: std::collections::HashMap<EntityId, EntityId> = std::collections::HashMap::new();
+    let mut new_tags = 0usize;
     for t in &result.tags {
-        tag_repo.insert(t).map_err(|e| e.to_string())?;
+        if let Some(id) = existing.get(&t.name.to_lowercase()) {
+            remap.insert(t.id, *id);
+        } else {
+            tag_repo.insert(t).map_err(|e| e.to_string())?;
+            new_tags += 1;
+        }
     }
-    for n in &result.notes {
+    for n in result.notes.iter_mut() {
+        if nb_id.is_some() { n.notebook_id = nb_id; }
         note_repo.insert(n).map_err(|e| e.to_string())?;
     }
     for nt in &result.note_tags {
-        nt_repo.add(nt.note_id, nt.tag_id).map_err(|e| e.to_string())?;
+        let tag_id = remap.get(&nt.tag_id).copied().unwrap_or(nt.tag_id);
+        nt_repo.add(nt.note_id, tag_id).map_err(|e| e.to_string())?;
+    }
+
+    // Attachments: write bytes to the blob store, then record them.
+    let mut saved = 0usize;
+    if !result.attachments.is_empty() {
+        let store = blob_store(&state)?;
+        let att_repo = AttachmentRepo::new(&conn);
+        for (i, att) in result.attachments.iter_mut().enumerate() {
+            let bytes = result.attachment_bytes.get(i).cloned().unwrap_or_default();
+            if bytes.is_empty() {
+                result.warnings.push(format!("attachment '{}' had no data and was skipped", att.filename));
+                continue;
+            }
+            let stored = store.put_bytes(&bytes).map_err(|e| e.to_string())?;
+            att.hash = stored.hash;
+            att.size = stored.size;
+            let indexable = att.mime.starts_with("image/") || att.mime == "application/pdf";
+            att.ocr_status = if indexable { jotly_core::OcrStatus::Pending } else { jotly_core::OcrStatus::Skipped };
+            att_repo.insert(att).map_err(|e| e.to_string())?;
+            saved += 1;
+        }
     }
     Ok(ImportSummary {
         notes: result.notes.len(),
-        tags: result.tags.len(),
-        attachments: result.attachments.len(),
+        tags: new_tags,
+        attachments: saved,
         warnings: result.warnings,
     })
 }
@@ -1639,7 +1733,10 @@ pub fn encrypt_note_cmd(state: State<'_, AppState>, note_id: String) -> Result<(
     if note.encrypted {
         return Ok(()); // already encrypted
     }
-    let payload = encrypt_note(&key, &note.body_text).map_err(|e| e.to_string())?;
+    // Encrypt the rich body (sanitized HTML) so formatting survives a round trip.
+    let raw = String::from_utf8(note.body_ydoc.clone()).unwrap_or_default();
+    let html = if looks_like_html(&raw) { raw } else { text_to_html(&note.body_text) };
+    let payload = encrypt_note(&key, &html).map_err(|e| e.to_string())?;
     let bytes = payload_to_bytes(&payload).map_err(|e| e.to_string())?;
     note.body_ydoc = bytes;
     note.body_text = String::new(); // no plaintext on disk
@@ -1665,8 +1762,15 @@ pub fn decrypt_note_cmd(state: State<'_, AppState>, note_id: String) -> Result<S
     }
     let payload = payload_from_bytes(&note.body_ydoc).map_err(|e| e.to_string())?;
     let plaintext = decrypt_note(&key, &payload).map_err(|e| e.to_string())?;
+    // Older builds encrypted plain text; newer ones encrypt sanitized HTML.
+    let html = if looks_like_html(&plaintext) {
+        jotly_core::sanitize::sanitize(&plaintext)
+    } else {
+        text_to_html(&plaintext)
+    };
+    let plaintext = html_to_text(&html);
     note.body_text = plaintext.clone();
-    note.body_ydoc = plaintext.as_bytes().to_vec();
+    note.body_ydoc = html.into_bytes();
     note.encrypted = false;
     note.updated = chrono::Utc::now();
     repo.update(&note).map_err(|e| e.to_string())?;

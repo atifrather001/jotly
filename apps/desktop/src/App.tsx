@@ -13,6 +13,7 @@ import { LockScreen } from './views/LockScreen';
 import { Onboarding, isOnboarded } from './views/Onboarding';
 import { CommandPalette } from './components/CommandPalette';
 import { Shortcuts } from './components/Shortcuts';
+import { DialogHost, ToastHost } from './components/Overlays';
 import { useApp } from './stores/app';
 import { setLocale } from './i18n';
 
@@ -23,7 +24,25 @@ export function App() {
 
   onMount(() => {
     setLocale('en');
+    app.loadAll();
+    app.loadTemplates();
+    app.refreshLockStatus().catch(() => {});
+    const activity = () => app.touchActivity();
+    const actTimer = window.setInterval(() => app.checkAutoLock().catch(() => {}), 30_000);
+    window.addEventListener('keydown', activity, { passive: true });
+    window.addEventListener('mousedown', activity, { passive: true });
+    onCleanup(() => {
+      clearInterval(actTimer);
+      window.removeEventListener('keydown', activity);
+      window.removeEventListener('mousedown', activity);
+    });
     const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        app.createNote('', '');
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const typing =
         target &&
@@ -38,7 +57,8 @@ export function App() {
   });
 
   return (
-    <Show when={!app.locked()} fallback={<LockScreen app={app} />}>
+    <>
+      <Show when={!app.locked()} fallback={<LockScreen app={app} />}>
       <Show when={onboarded()} fallback={<Onboarding app={app} onDone={() => setOnboarded(true)} />}>
         <a href="#main" class="skip-link">
           Skip to content
@@ -73,7 +93,10 @@ export function App() {
           <CommandPalette app={app} />
           <Shortcuts open={shortcutsOpen()} onClose={() => setShortcutsOpen(false)} />
         </div>
+        </Show>
       </Show>
-    </Show>
+      <DialogHost app={app} />
+      <ToastHost app={app} />
+    </>
   );
 }

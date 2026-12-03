@@ -5,12 +5,12 @@ export default defineConfig({
   plugins: [solidPlugin()],
   build: {
     target: 'esnext',
-    polyfillModulePreload: false,
+    modulePreload: { polyfill: false },
     outDir: 'dist',
     emptyOutDir: true,
   },
   resolve: {
-    conditions: ['development', 'browser'],
+    conditions: ['browser'],
   },
   server: {
     port: 5173,
