@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.13.0] — 2026-12-03 — Working desktop app (Evernote-style UI)
+
+### Fixed
+- Every Tauri command failed with "state not managed": `main.rs` registered
+  `Arc<AppState>` but commands take `State<AppState>`.
+- IPC argument names now use the camelCase keys Tauri 2 expects; all 85
+  commands were checked against the frontend calls.
+- The app stylesheet was not loaded, and the theme tokens had self-referencing
+  CSS variables.
+- The lock screen appeared on first launch with no passphrase, and any
+  passphrase "unlocked" the library. A salt plus encrypted verifier now reject
+  wrong passphrases. The app lock is opt-in, and auto-lock `0` means never.
+- Missing Tauri capability file (`capabilities/default.json`), so notification
+  permission checks failed.
+- Export failed with "unknown path" when the OS has no Downloads folder; it now
+  falls back to `~/Downloads/Jotly`.
+- New notes didn't focus the title, so keystrokes went to the "New note" button.
+- Onboarding: the step buttons are now labeled Next and Back, and the theme
+  choice is kept.
+
+### Added
+- Tiptap rich editor and toolbar, an Evernote-style sidebar and note list,
+  notebooks and tags with counts, shortcuts, trash (restore, delete forever,
+  empty), a Tasks view, the Home scratch pad, light and dark themes, in-app
+  dialogs and toasts, version history, and export to Markdown, HTML, ENEX, PDF
+  and JSON.
+- Per-note encryption of rich bodies, with an in-app passphrase prompt (set on
+  first use).
+- `custom-protocol` Cargo feature to embed the built UI in the binary.
+- Browser demo mode (localStorage) when run outside Tauri.
+
+### Verified
+- `cargo test --workspace` (113 passed), `tsc --noEmit` and `vite build` pass.
+- The real Tauri app was run under X11. Tested: create and type a note (saved
+  to SQLite), tags, encrypt (no plaintext left in the DB), wrong-passphrase
+  rejection, decrypt, Markdown and ENEX export, trash, restore, empty trash,
+  and the embedded UI with no dev server.
+
 ## [0.12.1] — 2026-12-03 — Launch fixes
 
 ### Fixed (blocking launch)

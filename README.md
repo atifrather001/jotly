@@ -15,9 +15,14 @@ Built with **Tauri 2.x**, **Rust**, **SolidJS**, **SQLite**, and **ProseMirror**
 ```bash
 cd apps/desktop && npm install      # one-time UI deps
 npm run build                       # build the UI into dist/
-cd ../.. && cargo build -p jotly-desktop
+cd ../.. && cargo build -p jotly-desktop --features custom-protocol
 ./target/debug/jotly-desktop        # opens the app
 ```
+
+`--features custom-protocol` embeds the built UI. Without it the binary loads
+the Vite dev server (`npm run dev` in `apps/desktop`). Running `npm run dev` alone
+and opening `http://localhost:5173` in a browser gives a demo mode backed by
+localStorage.
 
 For hot-reload dev mode, tests, budget checks and troubleshooting see
 [docs/user/running.md](docs/user/running.md).
@@ -45,7 +50,7 @@ for the requirement-by-requirement status and known limitations, and
 ### Verify
 
 ```bash
-cargo test --workspace                  # 110 tests
+cargo test --workspace                  # 113 tests
 node --test packages/ui-tokens/test     # 26 WCAG AA contrast tests
 node --test apps/clipper/test           # 28 extractor + queue tests
 cargo run -p jotly-bench --release      # section-2 budgets

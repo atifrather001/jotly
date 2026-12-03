@@ -220,8 +220,9 @@ export async function mockInvoke(cmd: string, a: Record<string, any>): Promise<u
     case 'logical_db_hash': return 'demo';
     case 'library_size': return JSON.stringify(db).length;
     // security
-    case 'is_locked': return { locked: false, auto_lock_secs: 0 };
-    case 'unlock_library': case 'lock_library': case 'check_auto_lock': return { locked: false };
+    case 'is_locked': case 'lock_library': case 'check_auto_lock': case 'set_app_lock':
+      return { locked: false, auto_lock_secs: 0, has_passphrase: true, unlocked: true, app_lock: false };
+    case 'unlock_library': return { locked: false, auto_lock_secs: 0, has_passphrase: true, unlocked: true, app_lock: false };
     case 'touch_activity': case 'set_auto_lock': return null;
     case 'encrypt_note_cmd': { const n = find(a.noteId); n.encrypted = true; return done(null); }
     case 'decrypt_note_cmd': { const n = find(a.noteId); n.encrypted = false; return done(n.body_text); }

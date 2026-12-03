@@ -76,7 +76,7 @@ impl AppState {
     /// If auto-lock is due, clear the key and return true.
     pub fn auto_lock_if_idle(&self) -> bool {
         let mut inner = self.inner.lock().unwrap();
-        if !inner.session.unlocked {
+        if !inner.session.unlocked || inner.session.auto_lock_secs == 0 {
             return false;
         }
         if let Some(last) = inner.session.last_activity {

@@ -29,13 +29,10 @@ export function Onboarding({ app, onDone }: { app: ReturnType<typeof useApp>; on
 
   function applyTheme(choice: 'dark' | 'light' | 'system') {
     setTheme(choice);
-    const root = document.documentElement;
-    if (choice === 'system') {
-      const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      root.classList.toggle('theme-light', !dark);
-    } else {
-      root.classList.toggle('theme-light', choice === 'light');
-    }
+    const resolved = choice === 'system'
+      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      : choice;
+    app.setTheme(resolved); // persists the choice for the rest of the app
   }
 
   async function finish() {
@@ -89,10 +86,10 @@ export function Onboarding({ app, onDone }: { app: ReturnType<typeof useApp>; on
           <button class="btn btn-sm btn-ghost" onClick={() => { markOnboarded(); onDone(); }}>{t('onboarding.skip')}</button>
           <div class="flex gap-2">
             <Show when={step() > 0}>
-              <button class="btn btn-sm btn-ghost" onClick={() => setStep(step() - 1)}>{t('action.cancel')}</button>
+              <button class="btn btn-sm btn-ghost" onClick={() => setStep(step() - 1)}>{t('action.back')}</button>
             </Show>
             <Show when={step() < 2}>
-              <button class="btn btn-sm btn-primary" onClick={() => setStep(step() + 1)}>{t('action.save')}</button>
+              <button class="btn btn-sm btn-primary" onClick={() => setStep(step() + 1)}>{t('action.next')}</button>
             </Show>
             <Show when={step() === 2}>
               <button class="btn btn-sm btn-primary" disabled={busy()} onClick={finish}>{t('onboarding.finish')}</button>

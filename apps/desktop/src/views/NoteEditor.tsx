@@ -135,6 +135,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
       confirmLabel: 'Encrypt',
     });
     if (!ok) return;
+    if (!(await app.ensureUnlocked())) return;
     try {
       await app.encryptNote(id);
       await refetchContent();
@@ -144,6 +145,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
     }
   }
   async function doDecrypt() {
+    if (!(await app.ensureUnlocked())) return;
     try {
       await app.decryptNote(id);
       await refetchContent();
@@ -347,6 +349,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
                 header={
                   <>
                     <input
+                      ref={(el) => { if (app.consumeFocusTitle(id)) setTimeout(() => el.focus(), 50); }}
                       class="title-input"
                       placeholder="Title"
                       aria-label="Note title"

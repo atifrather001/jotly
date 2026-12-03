@@ -156,6 +156,14 @@ export interface Toast {
   text: string;
 }
 
+export interface LockStatus {
+  locked: boolean;
+  auto_lock_secs: number;
+  has_passphrase: boolean;
+  unlocked: boolean;
+  app_lock: boolean;
+}
+
 export interface DialogRequest {
   kind: 'prompt' | 'confirm';
   title: string;
@@ -164,6 +172,7 @@ export interface DialogRequest {
   placeholder?: string;
   confirmLabel?: string;
   danger?: boolean;
+  password?: boolean;
   resolve: (v: string | boolean | null) => void;
 }
 
@@ -196,7 +205,7 @@ function useApp() {
   function dismissToast(id: number) {
     setToasts((t) => t.filter((x) => x.id !== id));
   }
-  function promptText(title: string, opts: { value?: string; placeholder?: string; message?: string; confirmLabel?: string } = {}) {
+  function promptText(title: string, opts: { value?: string; placeholder?: string; message?: string; confirmLabel?: string; password?: boolean } = {}) {
     return new Promise<string | null>((resolve) =>
       setDialog({ kind: 'prompt', title, ...opts, resolve: (v) => { setDialog(null); resolve((v as string) ?? null); } }),
     );
@@ -431,6 +440,14 @@ function useApp() {
   }
 
   // ── Notes ──
+  let focusTitleId: string | null = null;
+  /** True once for a freshly created note, so the editor focuses its title. */
+  function consumeFocusTitle(id: string) {
+    if (focusTitleId !== id) return false;
+    focusTitleId = null;
+    return true;
+  }
+
   async function createNote(title: string, body: string, notebook_id?: string, bodyHtml?: string) {
     try {
       const f = filter();
@@ -443,6 +460,9 @@ function useApp() {
         setFilter({ kind: 'all' });
       }
       setListQuery('');
+      // Move keyboard focus into the new note's title (not the button that created it).
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      focusTitleId = note.id;
       setSelectedNoteId(note.id);
       setView('notes');
       return note;
@@ -787,24 +807,47 @@ function useApp() {
   }
 
   // ── Security / encryption ──
-  const [locked, setLocked] = createSignal(false);
-
-  async function refreshLockStatus() {
-    const s = (await invoke('is_locked')) as { locked: boolean; auto_lock_secs: number };
-    setLocked(s.locked);
+  const [lockStatus, setLockStatus] = createSignal<LockStatus>({ locked: false, auto_lock_secs: 0, has_passphrase: false, unlocked: false, app_lock: false });
+  const locked = () => lockStatus().locked;
+  const setLocked = (v: boolean) => setLockStatus((s) => ({ ...s, locked: v }));
+  async function lockCall(cmd: string, args?: Record<string, unknown>) {
+    const s = (await invoke(cmd, args)) as LockStatus;
+    setLockStatus(s);
     return s;
   }
-
-  async function unlockLibrary(passphrase: string) {
-    const s = (await invoke('unlock_library', { passphrase })) as { locked: boolean };
-    setLocked(s.locked);
-    return s;
+  const refreshLockStatus = () => lockCall('is_locked');
+  const unlockLibrary = (passphrase: string) => lockCall('unlock_library', { passphrase });
+  const lockLibrary = () => lockCall('lock_library');
+  const checkAutoLock = () => lockCall('check_auto_lock');
+  const setAppLock = (enabled: boolean) => lockCall('set_app_lock', { enabled });
+  async function setAutoLock(secs: number) {
+    await invoke('set_auto_lock', { secs });
+    await refreshLockStatus();
   }
 
-  async function lockLibrary() {
-    const s = (await invoke('lock_library')) as { locked: boolean };
-    setLocked(s.locked);
-    return s;
+  /** Make sure the session key is available, prompting for (or setting) the passphrase. */
+  async function ensureUnlocked(): Promise<boolean> {
+    const st = await refreshLockStatus().catch(() => lockStatus());
+    if (st.unlocked) return true;
+    const first = !st.has_passphrase;
+    for (;;) {
+      const p = await promptText(first ? 'Set a library passphrase' : 'Enter your passphrase', {
+        password: true,
+        placeholder: 'Passphrase',
+        confirmLabel: first ? 'Set passphrase' : 'Unlock',
+        message: first
+          ? 'Encrypted notes are protected with this passphrase (at least 6 characters). It cannot be recovered if you forget it.'
+          : 'Your library passphrase is needed to encrypt or open protected notes.',
+      });
+      if (p == null) return false;
+      try {
+        await unlockLibrary(p);
+        if (first) toast('Passphrase set', 'success');
+        return true;
+      } catch (e) {
+        toast(errorMessage(e), 'error');
+      }
+    }
   }
 
   async function touchActivity() {
@@ -813,12 +856,6 @@ function useApp() {
     } catch {
       /* ignore */
     }
-  }
-
-  async function checkAutoLock() {
-    const s = (await invoke('check_auto_lock')) as { locked: boolean };
-    setLocked(s.locked);
-    return s;
   }
 
   async function encryptNote(noteId: string) {
@@ -1029,6 +1066,11 @@ function useApp() {
     lockLibrary,
     touchActivity,
     checkAutoLock,
+    lockStatus,
+    setAppLock,
+    setAutoLock,
+    ensureUnlocked,
+    consumeFocusTitle,
     encryptNote,
     decryptNote,
     createShare,

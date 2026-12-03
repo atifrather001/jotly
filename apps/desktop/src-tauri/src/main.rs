@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
@@ -45,7 +44,7 @@ fn main() {
             }
 
             state.load_ai_settings();
-            app.manage(Arc::new(state));
+            app.manage(state);
 
             // System tray / menu-bar agent.
             let new_note = MenuItem::with_id(app, "new_note", "New note", true, None::<&str>)?;
@@ -157,6 +156,7 @@ fn main() {
             commands::unlock_library,
             commands::lock_library,
             commands::is_locked,
+            commands::set_app_lock,
             commands::touch_activity,
             commands::check_auto_lock,
             commands::set_auto_lock,

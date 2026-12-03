@@ -1,11 +1,13 @@
 import { createSignal } from 'solid-js';
-import { useApp } from '../stores/app';
+import type { App } from '../stores/app';
+import { errorMessage } from '../lib/api';
 
 /**
  * Lock screen shown when the library is locked. Entering the passphrase
  * derives the session key (Argon2id) in the Rust core.
  */
-export function LockScreen({ app }: { app: ReturnType<typeof useApp> }) {
+export function LockScreen(props: { app: App }) {
+  const app = props.app;
   const [passphrase, setPassphrase] = createSignal('');
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -18,7 +20,7 @@ export function LockScreen({ app }: { app: ReturnType<typeof useApp> }) {
       await app.unlockLibrary(passphrase());
       setPassphrase('');
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }

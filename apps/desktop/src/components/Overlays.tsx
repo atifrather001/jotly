@@ -59,6 +59,7 @@ export function DialogHost(props: { app: App }) {
                 <input
                   ref={inputRef}
                   class="input"
+                  type={d().password ? 'password' : 'text'}
                   value={value()}
                   placeholder={d().placeholder ?? ''}
                   onInput={(e) => setValue(e.currentTarget.value)}

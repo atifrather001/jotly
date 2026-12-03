@@ -694,7 +694,7 @@ pub fn export_note_cmd(
     if note.encrypted {
         return Err("decrypt the note before exporting it".into());
     }
-    let base = app.path().download_dir().or_else(|_| app.path().document_dir()).map_err(|e| e.to_string())?;
+    let base = app.path().download_dir().or_else(|_| app.path().document_dir()).or_else(|_| app.path().home_dir().map(|h| h.join("Downloads"))).map_err(|e| e.to_string())?;
     let dir = base.join("Jotly");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let safe: String = note.title.chars()
@@ -729,7 +729,7 @@ pub fn export_library_cmd(app: tauri::AppHandle, state: State<'_, AppState>, for
     let conn = open_db(&state)?;
     let notes: Vec<_> = NoteRepo::new(&conn).list().map_err(|e| e.to_string())?
         .into_iter().filter(|n| !n.encrypted).collect();
-    let base = app.path().download_dir().or_else(|_| app.path().document_dir()).map_err(|e| e.to_string())?;
+    let base = app.path().download_dir().or_else(|_| app.path().document_dir()).or_else(|_| app.path().home_dir().map(|h| h.join("Downloads"))).map_err(|e| e.to_string())?;
     let dir = base.join("Jotly");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
@@ -1434,6 +1434,9 @@ pub fn snapshot_note(state: State<'_, AppState>, note_id: String, author: Option
     let conn = open_db(&state)?;
     let note = NoteRepo::new(&conn).get(uuid).map_err(|e| e.to_string())?
         .ok_or_else(|| "note not found".to_string())?;
+    if note.encrypted {
+        return Err("Encrypted notes do not keep version history".into());
+    }
     let v = NoteVersion {
         id: EntityId::now_v7(),
         note_id: uuid,
@@ -1646,29 +1649,75 @@ pub fn logical_db_hash(state: State<'_, AppState>) -> Result<String, String> {
 
 // ── Security: session / per-note encryption ───────────────────────────────
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Serialize)]
 pub struct LockStatus {
+    /// True when the UI should show the lock screen (app lock enabled and no session key).
     pub locked: bool,
     pub auto_lock_secs: u64,
+    /// A library passphrase has been set (needed for encrypted notes).
+    pub has_passphrase: bool,
+    /// The session key is in memory (encrypted notes can be opened).
+    pub unlocked: bool,
+    /// Lock the whole app at startup and after inactivity.
+    pub app_lock: bool,
 }
 
-/// Unlock the library with a passphrase. Derives the key (Argon2id) using a
-/// persisted per-library salt. Keys stay in memory only.
+fn library_file(state: &State<'_, AppState>, name: &str) -> Result<std::path::PathBuf, String> {
+    let db = state.db_path().map_err(|e| e.to_string())?;
+    db.parent().map(|p| p.join(name)).ok_or_else(|| "no data dir".to_string())
+}
+
+const VERIFIER_PLAINTEXT: &str = "jotly-passphrase-verifier-v1";
+
+fn lock_status(state: &State<'_, AppState>) -> LockStatus {
+    let has_passphrase = library_file(state, "library.salt").map(|p| p.exists()).unwrap_or(false);
+    let app_lock = has_passphrase && library_file(state, "library.applock").map(|p| p.exists()).unwrap_or(false);
+    let saved_secs = library_file(state, "library.autolock")
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    let mut inner = state.inner.lock().unwrap();
+    if let Some(secs) = saved_secs {
+        inner.session.auto_lock_secs = secs;
+    }
+    let unlocked = inner.session.unlocked && inner.session.key.is_some();
+    LockStatus { locked: app_lock && !unlocked, auto_lock_secs: inner.session.auto_lock_secs, has_passphrase, unlocked, app_lock }
+}
+
+/// Unlock with the library passphrase (Argon2id). On first use this *sets* the
+/// passphrase: a random salt and an encrypted verifier are stored next to the DB
+/// so a wrong passphrase is rejected later instead of producing a useless key.
 #[tauri::command]
 pub fn unlock_library(state: State<'_, AppState>, passphrase: String) -> Result<LockStatus, String> {
-    use jotly_crypto::{derive_master_key, generate_salt};
+    use jotly_crypto::{decrypt_note, derive_master_key, encrypt_note, generate_salt, payload_from_bytes, payload_to_bytes};
 
-    // Persist a random salt next to the DB on first unlock.
-    let db = state.db_path().map_err(|e| e.to_string())?;
-    let salt_path = db.parent().map(|p| p.join("library.salt")).ok_or("no data dir")?;
-    let salt: Vec<u8> = if salt_path.exists() {
-        std::fs::read(&salt_path).map_err(|e| e.to_string())?
+    let salt_path = library_file(&state, "library.salt")?;
+    let verify_path = library_file(&state, "library.verify")?;
+    let first_time = !salt_path.exists();
+    if first_time && passphrase.chars().count() < 6 {
+        return Err("Choose a passphrase of at least 6 characters".into());
+    }
+    let salt: Vec<u8> = if first_time {
+        generate_salt().to_vec()
     } else {
-        let s = generate_salt().to_vec();
-        std::fs::write(&salt_path, &s).map_err(|e| e.to_string())?;
-        s
+        std::fs::read(&salt_path).map_err(|e| e.to_string())?
     };
     let key = derive_master_key(&passphrase, &salt).map_err(|e| e.to_string())?;
+    if verify_path.exists() {
+        let bytes = std::fs::read(&verify_path).map_err(|e| e.to_string())?;
+        let payload = payload_from_bytes(&bytes).map_err(|e| e.to_string())?;
+        match decrypt_note(key.as_bytes(), &payload) {
+            Ok(t) if t == VERIFIER_PLAINTEXT => {}
+            _ => return Err("Wrong passphrase".into()),
+        }
+    } else {
+        // First use (or a library from an older build without a verifier).
+        if first_time {
+            std::fs::write(&salt_path, &salt).map_err(|e| e.to_string())?;
+        }
+        let payload = encrypt_note(key.as_bytes(), VERIFIER_PLAINTEXT).map_err(|e| e.to_string())?;
+        std::fs::write(&verify_path, payload_to_bytes(&payload).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
     {
         let mut inner = state.inner.lock().unwrap();
         inner.session.unlocked = true;
@@ -1676,22 +1725,37 @@ pub fn unlock_library(state: State<'_, AppState>, passphrase: String) -> Result<
         inner.session.salt = Some(salt);
         inner.session.last_activity = Some(std::time::Instant::now());
     }
-    Ok(LockStatus { locked: false, auto_lock_secs: state.inner.lock().unwrap().session.auto_lock_secs })
+    Ok(lock_status(&state))
 }
 
 #[tauri::command]
 pub fn lock_library(state: State<'_, AppState>) -> Result<LockStatus, String> {
-    let mut inner = state.inner.lock().unwrap();
-    inner.session.unlocked = false;
-    inner.session.key = None; // zeroized on drop
-    Ok(LockStatus { locked: true, auto_lock_secs: inner.session.auto_lock_secs })
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.session.unlocked = false;
+        inner.session.key = None; // zeroized on drop
+    }
+    Ok(lock_status(&state))
 }
 
 #[tauri::command]
 pub fn is_locked(state: State<'_, AppState>) -> LockStatus {
-    let locked = !state.is_unlocked();
-    let secs = state.inner.lock().unwrap().session.auto_lock_secs;
-    LockStatus { locked, auto_lock_secs: secs }
+    lock_status(&state)
+}
+
+/// Turn the startup/inactivity app lock on or off (requires a passphrase).
+#[tauri::command]
+pub fn set_app_lock(state: State<'_, AppState>, enabled: bool) -> Result<LockStatus, String> {
+    let path = library_file(&state, "library.applock")?;
+    if enabled {
+        if !library_file(&state, "library.salt")?.exists() {
+            return Err("Set a library passphrase first".into());
+        }
+        std::fs::write(&path, b"1").map_err(|e| e.to_string())?;
+    } else if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    }
+    Ok(lock_status(&state))
 }
 
 #[tauri::command]
@@ -1701,21 +1765,14 @@ pub fn touch_activity(state: State<'_, AppState>) {
 
 #[tauri::command]
 pub fn check_auto_lock(state: State<'_, AppState>) -> LockStatus {
-    let locked_just_now = state.auto_lock_if_idle();
-    let inner = state.inner.lock().unwrap();
-    LockStatus {
-        locked: locked_now_or(locked_just_now, inner.session.unlocked),
-        auto_lock_secs: inner.session.auto_lock_secs,
-    }
-}
-
-fn locked_now_or(just_locked: bool, unlocked: bool) -> bool {
-    just_locked || !unlocked
+    state.auto_lock_if_idle();
+    lock_status(&state)
 }
 
 #[tauri::command]
-pub fn set_auto_lock(state: State<'_, AppState>, secs: u64) {
+pub fn set_auto_lock(state: State<'_, AppState>, secs: u64) -> Result<(), String> {
     state.inner.lock().unwrap().session.auto_lock_secs = secs;
+    std::fs::write(library_file(&state, "library.autolock")?, secs.to_string()).map_err(|e| e.to_string())
 }
 
 /// Encrypt a note's body with the session key. The plaintext body is removed
@@ -1743,6 +1800,9 @@ pub fn encrypt_note_cmd(state: State<'_, AppState>, note_id: String) -> Result<(
     note.encrypted = true;
     note.updated = chrono::Utc::now();
     repo.update(&note).map_err(|e| e.to_string())?;
+    // Older plaintext snapshots would defeat the encryption, so drop them.
+    conn.execute("DELETE FROM note_versions WHERE note_id = ?1", rusqlite::params![uuid.as_bytes().to_vec()])
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 

@@ -26,8 +26,9 @@ export function SettingsView(props: { app: App }) {
   async function doUnlock() {
     try {
       await app.unlockLibrary(pass());
+      const had = app.lockStatus().has_passphrase;
       setPass('');
-      setMsg('Library unlocked.');
+      setMsg(had ? 'Library unlocked.' : 'Passphrase set. You can now encrypt notes.');
     } catch (e) {
       setMsg(errorMessage(e));
     }
@@ -132,19 +133,37 @@ export function SettingsView(props: { app: App }) {
       <section class="card mb-4">
         <div class="font-medium text-sm mb-2">Security</div>
         <div class="text-caption text-fg-muted mb-2">
-          The library is {app.locked() ? 'locked' : 'unlocked'}. Keys are derived locally with Argon2id
-          and held only in memory while unlocked.
+          {app.lockStatus().has_passphrase
+            ? `A library passphrase is set. Encrypted notes are ${app.lockStatus().unlocked ? 'unlocked for this session' : 'locked'}.`
+            : 'No library passphrase yet. Set one to encrypt notes or lock Jotly.'}{' '}
+          Keys are derived locally with Argon2id and held only in memory while unlocked.
         </div>
-        <div class="flex gap-2">
-          <Show when={app.locked()}>
-            <input class="input" type="password" placeholder="Passphrase" value={pass()} onInput={(e) => setPass(e.currentTarget.value)} />
-            <button class="btn btn-sm btn-primary" onClick={doUnlock}>Unlock</button>
+        <div class="flex gap-2 items-center flex-wrap">
+          <Show when={!app.lockStatus().unlocked}>
+            <input class="input" style={{ width: '220px' }} type="password" placeholder={app.lockStatus().has_passphrase ? 'Passphrase' : 'New passphrase (6+ chars)'} value={pass()} onInput={(e) => setPass(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') doUnlock(); }} />
+            <button class="btn btn-sm btn-primary" onClick={doUnlock}>{app.lockStatus().has_passphrase ? 'Unlock' : 'Set passphrase'}</button>
           </Show>
-          <Show when={!app.locked()}>
-            <button class="btn btn-sm btn-ghost" onClick={doLock}>Lock library</button>
+          <Show when={app.lockStatus().unlocked}>
+            <button class="btn btn-sm btn-ghost" onClick={doLock}>Lock now</button>
           </Show>
-          <button class="btn btn-sm btn-ghost" onClick={() => app.checkAutoLock()}>Check auto-lock</button>
         </div>
+        <Show when={app.lockStatus().has_passphrase}>
+          <label class="flex items-center gap-2 text-sm mt-3">
+            <input type="checkbox" checked={app.lockStatus().app_lock} onChange={(e) => app.setAppLock(e.currentTarget.checked).catch((err) => setMsg(errorMessage(err)))} />
+            Lock Jotly at startup and after inactivity
+          </label>
+          <label class="flex items-center gap-2 text-sm mt-2">
+            Auto-lock after
+            <select class="input" style={{ width: '140px' }} value={String(app.lockStatus().auto_lock_secs)} onChange={(e) => app.setAutoLock(Number(e.currentTarget.value)).catch((err) => setMsg(errorMessage(err)))}>
+              <option value="0">Never</option>
+              <option value="300">5 minutes</option>
+              <option value="600">10 minutes</option>
+              <option value="900">15 minutes</option>
+              <option value="1800">30 minutes</option>
+              <option value="3600">1 hour</option>
+            </select>
+          </label>
+        </Show>
       </section>
 
       <Show when={ai()}>

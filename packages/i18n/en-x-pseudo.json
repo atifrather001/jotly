@@ -11,6 +11,8 @@
   "action.newTask": "⟦Néw tásk⟧ ···",
   "action.newNotebook": "⟦Néw ñótébóók⟧ ···",
   "action.save": "⟦Sávé⟧ ···",
+  "action.next": "⟦Néxt⟧ ···",
+  "action.back": "⟦Báck⟧ ···",
   "action.cancel": "⟦Cáñçél⟧ ···",
   "action.delete": "⟦Délété⟧ ···",
   "action.restore": "⟦Réstóré⟧ ···",
