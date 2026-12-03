@@ -106,6 +106,11 @@ fn main() {
             commands::search_notes,
             commands::get_note_tags,
             commands::get_note_backlinks,
+            commands::get_note_content,
+            commands::purge_note,
+            commands::empty_trash,
+            commands::list_note_tag_pairs,
+            commands::export_note_cmd,
             // saved searches / structured search
             commands::list_saved_searches,
             commands::create_saved_search,

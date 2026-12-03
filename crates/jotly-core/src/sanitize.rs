@@ -9,12 +9,14 @@
 const ALLOWED_TAGS: &[&str] = &[
     "p", "br", "strong", "b", "em", "i", "u", "s", "strike", "del", "mark",
     "code", "pre", "blockquote", "hr", "a", "ul", "ol", "li", "table", "thead",
-    "tbody", "tr", "th", "td", "h1", "h2", "h3", "h4", "img", "span", "div",
+    "tbody", "tr", "th", "td", "h1", "h2", "h3", "h4", "h5", "h6", "img", "span", "div",
+    "sub", "sup", "colgroup", "col",
 ];
 
 /// Attributes kept (per tag, but applied globally for simplicity).
 const ALLOWED_ATTRS: &[&str] = &[
     "href", "src", "alt", "title", "class", "colspan", "rowspan", "data-task",
+    "data-type", "data-checked", "data-color", "colwidth", "width", "height", "target", "rel",
 ];
 
 /// Void (self-closing) tags.

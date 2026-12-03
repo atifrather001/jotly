@@ -54,6 +54,8 @@ pub struct NoteDto {
     pub updated: String,
     pub pinned: bool,
     pub deleted_at: Option<String>,
+    pub encrypted: bool,
+    pub created: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -270,6 +272,7 @@ pub fn create_note(
     title: String,
     body: String,
     notebook_id: Option<String>,
+    body_html: Option<String>,
 ) -> Result<NoteDto, String> {
     use jotly_core::Note;
     use jotly_store::NoteRepo;
@@ -278,9 +281,10 @@ pub fn create_note(
     let id = EntityId::now_v7();
     let now = Utc::now();
     let nb_id = notebook_id.as_ref().and_then(|s| parse_id(s).ok());
+    let (ydoc, text) = body_storage(&body, body_html.as_deref());
     let note = Note {
-        id, notebook_id: nb_id, title, body_ydoc: body.as_bytes().to_vec(),
-        body_text: body.clone(), created: now, updated: now,
+        id, notebook_id: nb_id, title, body_ydoc: ydoc,
+        body_text: text, created: now, updated: now,
         pinned: false, encrypted: false, source_url: None, location: None, deleted_at: None,
     };
     let conn = open_db(&state)?;
@@ -293,6 +297,8 @@ pub fn create_note(
         body_text: note.body_text,
         updated: note.updated.to_rfc3339(),
         pinned: note.pinned,
+        encrypted: note.encrypted,
+        created: note.created.to_rfc3339(),
         deleted_at: None,
     })
 }
@@ -310,6 +316,8 @@ pub fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteDto>, String> {
         body_text: n.body_text.clone(),
         updated: n.updated.to_rfc3339(),
         pinned: n.pinned,
+        encrypted: n.encrypted,
+        created: n.created.to_rfc3339(),
         deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
     }).collect())
 }
@@ -327,6 +335,8 @@ pub fn list_trashed_notes(state: State<'_, AppState>) -> Result<Vec<NoteDto>, St
         body_text: n.body_text.clone(),
         updated: n.updated.to_rfc3339(),
         pinned: n.pinned,
+        encrypted: n.encrypted,
+        created: n.created.to_rfc3339(),
         deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
     }).collect())
 }
@@ -345,6 +355,8 @@ pub fn get_note(state: State<'_, AppState>, id: String) -> Result<Option<NoteDto
         body_text: n.body_text,
         updated: n.updated.to_rfc3339(),
         pinned: n.pinned,
+        encrypted: n.encrypted,
+        created: n.created.to_rfc3339(),
         deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
     }))
 }
@@ -357,6 +369,7 @@ pub fn update_note(
     body: String,
     notebook_id: Option<String>,
     pinned: Option<bool>,
+    body_html: Option<String>,
 ) -> Result<NoteDto, String> {
     use jotly_core::Note;
     use jotly_store::NoteRepo;
@@ -367,10 +380,14 @@ pub fn update_note(
     let conn = open_db(&state)?;
     let repo = NoteRepo::new(&conn);
     let mut note = repo.get(uuid).map_err(|e| e.to_string())?.ok_or_else(|| "note not found".to_string())?;
+    if note.encrypted {
+        return Err("note is encrypted; decrypt it before editing".into());
+    }
     note.title = title;
     note.notebook_id = nb_id;
-    note.body_ydoc = body.as_bytes().to_vec();
-    note.body_text = body.clone();
+    let (ydoc, text) = body_storage(&body, body_html.as_deref());
+    note.body_ydoc = ydoc;
+    note.body_text = text;
     note.updated = Utc::now();
     if let Some(p) = pinned { note.pinned = p; }
     repo.update(&note).map_err(|e| e.to_string())?;
@@ -381,6 +398,8 @@ pub fn update_note(
         body_text: note.body_text,
         updated: note.updated.to_rfc3339(),
         pinned: note.pinned,
+        encrypted: note.encrypted,
+        created: note.created.to_rfc3339(),
         deleted_at: note.deleted_at.map(|d| d.to_rfc3339()),
     })
 }
@@ -428,6 +447,8 @@ pub fn move_note(
         body_text: note.body_text.clone(),
         updated: note.updated.to_rfc3339(),
         pinned: note.pinned,
+        encrypted: note.encrypted,
+        created: note.created.to_rfc3339(),
         deleted_at: note.deleted_at.map(|d| d.to_rfc3339()),
     })
 }
@@ -496,6 +517,8 @@ pub fn search_notes(state: State<'_, AppState>, query: String) -> Result<Vec<Sea
                 updated: row.get::<_, String>(6).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
                 pinned: row.get::<_, i32>(7).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))? != 0,
                 deleted_at: row.get::<_, Option<String>>(11).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                encrypted: row.get::<_, i32>(8).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))? != 0,
+                created: row.get::<_, String>(5).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -508,6 +531,192 @@ pub fn search_notes(state: State<'_, AppState>, query: String) -> Result<Vec<Sea
         title: n.title,
         score: 1.0,
     }).collect())
+}
+
+
+// ── Rich-text body helpers ────────────────────────────────────────────────
+
+/// True when a stored body is HTML produced by the rich-text editor/importer.
+pub(crate) fn looks_like_html(s: &str) -> bool {
+    let t = s.trim_start();
+    t.starts_with('<') && t.contains('>')
+}
+
+/// Escape text for safe inclusion in HTML.
+pub(crate) fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Convert plain text to simple paragraph HTML.
+pub(crate) fn text_to_html(s: &str) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
+    s.split('\n')
+        .map(|line| if line.is_empty() { "<p></p>".to_string() } else { format!("<p>{}</p>", escape_html(line)) })
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// Strip tags from HTML for search/preview text (block tags become newlines).
+pub(crate) fn html_to_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    let mut tag = String::new();
+    for c in html.chars() {
+        if in_tag {
+            if c == '>' {
+                in_tag = false;
+                let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("").to_ascii_lowercase();
+                if matches!(name.as_str(), "p" | "br" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "blockquote" | "pre" | "hr")
+                    && !out.ends_with('\n') && !out.is_empty()
+                {
+                    out.push('\n');
+                }
+                tag.clear();
+            } else {
+                tag.push(c);
+            }
+        } else if c == '<' {
+            in_tag = true;
+        } else {
+            out.push(c);
+        }
+    }
+    out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+        .trim().to_string()
+}
+
+/// Decide what to persist: (body_ydoc bytes, body_text). When the editor sends
+/// HTML it is sanitized and stored; the plain text is used for FTS/preview.
+fn body_storage(body: &str, body_html: Option<&str>) -> (Vec<u8>, String) {
+    match body_html {
+        Some(html) if !html.trim().is_empty() => {
+            let clean = jotly_core::sanitize::sanitize(html);
+            let text = if body.is_empty() { html_to_text(&clean) } else { body.to_string() };
+            (clean.into_bytes(), text)
+        }
+        _ => (body.as_bytes().to_vec(), body.to_string()),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoteContent {
+    pub id: String,
+    pub html: String,
+    pub encrypted: bool,
+}
+
+/// Rich-text content for the editor (sanitized HTML).
+#[tauri::command]
+pub fn get_note_content(state: State<'_, AppState>, id: String) -> Result<NoteContent, String> {
+    use jotly_store::NoteRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let note = NoteRepo::new(&conn).get(uuid).map_err(|e| e.to_string())?
+        .ok_or_else(|| "note not found".to_string())?;
+    if note.encrypted {
+        return Ok(NoteContent { id, html: String::new(), encrypted: true });
+    }
+    let raw = String::from_utf8(note.body_ydoc.clone()).unwrap_or_default();
+    let html = if looks_like_html(&raw) {
+        jotly_core::sanitize::sanitize(&raw)
+    } else {
+        text_to_html(&note.body_text)
+    };
+    Ok(NoteContent { id, html, encrypted: false })
+}
+
+/// Permanently delete a note that is in the trash.
+#[tauri::command]
+pub fn purge_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::NoteRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    NoteRepo::new(&conn).hard_delete(uuid).map_err(|e| e.to_string())
+}
+
+/// Permanently delete every note in the trash. Returns the number removed.
+#[tauri::command]
+pub fn empty_trash(state: State<'_, AppState>) -> Result<usize, String> {
+    use jotly_store::NoteRepo;
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let trashed = repo.list_trashed().map_err(|e| e.to_string())?;
+    let n = trashed.len();
+    for note in trashed {
+        repo.hard_delete(note.id).map_err(|e| e.to_string())?;
+    }
+    Ok(n)
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoteTagPair {
+    pub note_id: String,
+    pub tag_id: String,
+}
+
+/// Every note↔tag pair (used by the UI to filter by tag and show tag chips).
+#[tauri::command]
+pub fn list_note_tag_pairs(state: State<'_, AppState>) -> Result<Vec<NoteTagPair>, String> {
+    let conn = open_db(&state)?;
+    let mut stmt = conn.prepare("SELECT note_id, tag_id FROM note_tags").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |row| {
+        let n: Vec<u8> = row.get(0)?;
+        let t: Vec<u8> = row.get(1)?;
+        Ok((n, t))
+    }).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        let (n, t) = r.map_err(|e| e.to_string())?;
+        if let (Ok(n), Ok(t)) = (EntityId::from_slice(&n), EntityId::from_slice(&t)) {
+            out.push(NoteTagPair { note_id: n.to_string(), tag_id: t.to_string() });
+        }
+    }
+    Ok(out)
+}
+
+/// Export one note to the user's Downloads/Jotly folder. `format` is one of
+/// `md`, `html`, `enex`, `pdf`, `txt`. Returns the written file path.
+#[tauri::command]
+pub fn export_note_cmd(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    note_id: String,
+    format: String,
+) -> Result<String, String> {
+    use jotly_store::NoteRepo;
+    use tauri::Manager;
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let note = NoteRepo::new(&conn).get(uuid).map_err(|e| e.to_string())?
+        .ok_or_else(|| "note not found".to_string())?;
+    if note.encrypted {
+        return Err("decrypt the note before exporting it".into());
+    }
+    let base = app.path().download_dir().or_else(|_| app.path().document_dir()).map_err(|e| e.to_string())?;
+    let dir = base.join("Jotly");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let safe: String = note.title.chars()
+        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
+        .collect::<String>().trim().to_string();
+    let stem = if safe.is_empty() { "Untitled".to_string() } else { safe };
+    let path = dir.join(format!("{stem}.{format}"));
+    match format.as_str() {
+        "md" => {
+            let opts = jotly_export::ExportOptions { include_attachments: false, embed_images: false, pdf_page_size: "A4".into() };
+            jotly_export::export_note_markdown(&note, &dir, &opts).map_err(|e| e.to_string())?;
+            let md_name: String = note.title.chars()
+                .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
+            return Ok(dir.join(format!("{md_name}.md")).display().to_string());
+        }
+        "html" => jotly_export::export_note_html(&note, &path).map_err(|e| e.to_string())?,
+        "enex" => jotly_export::export_note_enex(&note, &path).map_err(|e| e.to_string())?,
+        "pdf" => jotly_export::export_note_pdf(&note, &path).map_err(|e| e.to_string())?,
+        "txt" => std::fs::write(&path, format!("{}\n\n{}", note.title, note.body_text)).map_err(|e| e.to_string())?,
+        other => return Err(format!("unsupported export format: {other}")),
+    }
+    Ok(path.display().to_string())
 }
 
 // ── Note tags listing ─────────────────────────────────────────────────────
@@ -555,6 +764,8 @@ pub fn get_note_backlinks(state: State<'_, AppState>, note_id: String) -> Result
             body_text: n.body_text.clone(),
             updated: n.updated.to_rfc3339(),
             pinned: n.pinned,
+            encrypted: n.encrypted,
+            created: n.created.to_rfc3339(),
             deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
         })
         .collect())
@@ -1225,7 +1436,8 @@ pub fn restore_note_version(state: State<'_, AppState>, version_id: String) -> R
         author: Some("pre-restore".into()),
     });
     note.body_ydoc = v.snapshot.clone();
-    note.body_text = String::from_utf8_lossy(&v.snapshot).to_string();
+    let raw = String::from_utf8_lossy(&v.snapshot).to_string();
+    note.body_text = if looks_like_html(&raw) { html_to_text(&raw) } else { raw };
     note.updated = chrono::Utc::now();
     note_repo.update(&note).map_err(|e| e.to_string())
 }
