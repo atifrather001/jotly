@@ -1,0 +1,33 @@
+[package]
+name = "jotly-server"
+version = "0.1.0"
+edition = "2021"
+description = "Jotly sync server (axum + PostgreSQL + S3)"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = { version = "0.1" }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.10", features = ["v7"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "1"
+argon2 = { version = "0.5" }
+rand = "0.8"
+base64 = { version = "0.22", default-features = false, features = ["std", "alloc"] }
+jotly-core = { path = "../../crates/jotly-core" }
+jotly-sync = { path = "../../crates/jotly-sync" }
+
+[lib]
+name = "jotly_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jotly-server"
+path = "src/main.rs"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

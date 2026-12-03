@@ -1,0 +1,17 @@
+[package]
+name = "jotly-sync"
+version = "0.1.0"
+edition = "2021"
+description = "Jotly CRDT + HLC sync protocol, client and shared types"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1.10", default-features = false, features = ["v7", "serde", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+thiserror = "1"
+jotly-core = { path = "../jotly-core" }
+yrs = "0.28"
+
+[dev-dependencies]
+proptest = "1.4"

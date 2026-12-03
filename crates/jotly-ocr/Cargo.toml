@@ -1,0 +1,16 @@
+[package]
+name = "jotly-ocr"
+version = "0.1.0"
+edition = "2021"
+description = "Jotly OCR platform adapters (macOS Vision, Windows OCR) + PDF text extraction"
+
+[dependencies]
+thiserror = "1"
+serde = { version = "1", features = ["derive"] }
+tracing = { version = "0.1", default-features = false }
+uuid = { version = "1.10", default-features = false, features = ["v7", "serde", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+pdf-extract = "0.10"
+
+[dev-dependencies]
+tempfile = "3.9"

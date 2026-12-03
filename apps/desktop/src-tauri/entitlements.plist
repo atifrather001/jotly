@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Hardened Runtime: keep the app minimally privileged. -->
+  <key>com.apple.security.app-sandbox</key>
+  <false/>
+
+  <!-- Local-first: read/write the user's notes in Application Support. -->
+  <key>com.apple.security.files.user-selected.read-write</key>
+  <true/>
+
+  <!-- Network client for sync, clipper loopback and optional AI endpoints. -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+
+  <!-- Bind the clipper loopback server on 127.0.0.1. -->
+  <key>com.apple.security.network.server</key>
+  <true/>
+
+  <!-- Touch ID / passkey unlock for the library (optional). -->
+  <key>com.apple.security.device.biometric</key>
+  <true/>
+
+  <!-- Whisper-free: no camera/mic by default; audio recording needs mic. -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+
+  <!-- Keychain access for the master key. -->
+  <key>keychain-access-groups</key>
+  <array>
+    <string>$(AppIdentifierPrefix)com.nexasecureai.jotly</string>
+  </array>
+
+  <!-- Just-in-Time compilation for the WebView JavaScript engine. -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <false/>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <false/>
+  <key>com.apple.security.cs.allow-dyld-environment-variables</key>
+  <false/>
+</dict>
+</plist>

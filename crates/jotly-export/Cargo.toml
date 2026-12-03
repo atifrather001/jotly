@@ -1,0 +1,16 @@
+[package]
+name = "jotly-export"
+version = "0.1.0"
+edition = "2021"
+description = "Jotly exporters: Markdown, HTML, PDF, .enex, JSON backup"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+uuid = { version = "1.10", default-features = false, features = ["v7"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+jotly-core = { path = "../jotly-core" }
+
+[dev-dependencies]
+tempfile = "3.9"

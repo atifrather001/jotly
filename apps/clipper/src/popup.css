@@ -1,0 +1,115 @@
+:root {
+  --bg: #0e121b;
+  --surface: #121721;
+  --surface-2: #1d2330;
+  --fg: #fafafa;
+  --fg-muted: #98a1b3;
+  --border: #222a39;
+  --accent: #6e8137;
+  --accent-2: #628d44;
+  --accent-fg: #ffffff;
+  --radius: 12px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  width: 340px;
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+.status { margin-left: auto; color: var(--fg-muted); font-size: 12px; }
+
+main { padding: 12px; }
+
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.mode {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mode.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: transparent;
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.field { display: block; margin-bottom: 10px; }
+.field span { display: block; color: var(--fg-muted); margin-bottom: 4px; font-size: 12px; }
+
+textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+}
+
+.primary {
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 0 40px rgba(110, 129, 55, 0.35);
+}
+
+.result {
+  margin-top: 10px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.result.error { border-color: #d02f2f; color: #ffb4b4; }
+
+footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+footer a { color: #8da446; text-decoration: none; }

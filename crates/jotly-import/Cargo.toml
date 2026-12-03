@@ -1,0 +1,21 @@
+[package]
+name = "jotly-import"
+version = "0.1.0"
+edition = "2021"
+description = "Jotly importers: .enex, Markdown, HTML, plain text, PDF/image folders"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+thiserror = "1"
+uuid = { version = "1.10", default-features = false, features = ["std", "v4", "v7"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+roxmltree = "0.21"
+mime_guess = "2.0"
+blake3 = "1.5"
+jotly-core = { path = "../jotly-core" }
+
+[dev-dependencies]
+tempfile = "3.9"
+jotly-export = { path = "../jotly-export" }

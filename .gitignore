@@ -1,0 +1,16 @@
+target/
+**/target/
+node_modules/
+**/node_modules/
+dist/
+build/
+.next/
+out/
+coverage/
+.cache/
+.turbo/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example

@@ -1,0 +1,65 @@
+# Jotly self-hosting: sync server + PostgreSQL + MinIO (S3-compatible)
+#
+#   docker compose up -d
+#
+# The server listens on http://localhost:8080. Credentials below are for local
+# development only — change them before exposing the stack.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: jotly
+      POSTGRES_PASSWORD: jotly_dev_password
+      POSTGRES_DB: jotly
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jotly"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: jotly_minio
+      MINIO_ROOT_PASSWORD: jotly_minio_password
+    volumes:
+      - miniodata:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  create-bucket:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 jotly_minio jotly_minio_password; do sleep 1; done;
+      mc mb --ignore-existing local/jotly-attachments;
+      exit 0;
+      "
+
+  server:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      create-bucket:
+        condition: service_completed_successfully
+    environment:
+      JOTLY_SERVER_ADDR: "0.0.0.0:8080"
+      DATABASE_URL: "postgres://jotly:jotly_dev_password@postgres:5432/jotly"
+      S3_ENDPOINT: "http://minio:9000"
+      S3_BUCKET: "jotly-attachments"
+      S3_ACCESS_KEY: "jotly_minio"
+      S3_SECRET_KEY: "jotly_minio_password"
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
+  miniodata:

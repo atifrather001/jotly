@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Jotly Web Clipper",
+  "version": "0.1.0",
+  "description": "Clip articles, selections, bookmarks and screenshots into Jotly.",
+  "permissions": ["activeTab", "scripting", "storage", "contextMenus", "tabs", "alarms"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "Clip to Jotly"
+  },
+  "options_page": "src/options.html",
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["src/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "clip-article": {
+      "suggested_key": { "default": "Alt+Shift+J" },
+      "description": "Clip the current article to Jotly"
+    }
+  }
+}

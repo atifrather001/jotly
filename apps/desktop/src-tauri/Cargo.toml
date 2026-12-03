@@ -1,0 +1,49 @@
+[package]
+name = "jotly-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Jotly desktop app (Tauri 2.x shell)"
+
+[dependencies]
+tauri = { version = "2.13", default-features = false, features = ["wry", "tray-icon", "tracing"] }
+tauri-plugin-log = { version = "2.1", default-features = false }
+tauri-plugin-store = { version = "2.1", default-features = false }
+tauri-plugin-notification = { version = "2.1", default-features = false }
+tauri-plugin-global-shortcut = { version = "2.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = { version = "0.1", default-features = false }
+uuid = { version = "1.10", default-features = false, features = ["v7", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+rusqlite = { version = "0.33", default-features = false, features = ["bundled", "chrono", "serde_json", "uuid"] }
+jotly-core = { path = "../../../crates/jotly-core" }
+jotly-store = { path = "../../../crates/jotly-store" }
+jotly-search = { path = "../../../crates/jotly-search" }
+jotly-ocr = { path = "../../../crates/jotly-ocr" }
+jotly-import = { path = "../../../crates/jotly-import" }
+jotly-export = { path = "../../../crates/jotly-export" }
+jotly-crypto = { path = "../../../crates/jotly-crypto" }
+jotly-sync = { path = "../../../crates/jotly-sync" }
+jotly-ai = { path = "../../../crates/jotly-ai" }
+axum = { version = "0.8" }
+base64 = { version = "0.22", default-features = false, features = ["std", "alloc"] }
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[[bin]]
+name = "jotly-desktop"
+path = "src/main.rs"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tempfile = "3.9"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

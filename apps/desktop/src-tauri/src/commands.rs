@@ -1,0 +1,1865 @@
+use serde::Serialize;
+use tauri::State;
+
+use crate::app_state::AppState;
+
+use jotly_core::EntityId;
+
+// ── DTOs ──────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Serialize)]
+pub struct HealthResponse {
+    pub ok: bool,
+    pub version: &'static str,
+}
+
+/// Open the app database using the configured path.
+fn open_db(state: &State<'_, AppState>) -> Result<rusqlite::Connection, String> {
+    use jotly_store::open;
+    let path = state.db_path().map_err(|e| e.to_string())?;
+    open(&path).map_err(|e| e.to_string())
+}
+
+/// Parse a UUID string.
+fn parse_id(s: &str) -> Result<EntityId, String> {
+    uuid::Uuid::parse_str(s).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct NotebookDto {
+    pub id: String,
+    pub name: String,
+    pub stack: Option<String>,
+    pub color: Option<String>,
+    pub updated: String,
+    pub deleted_at: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TagDto {
+    pub id: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+    pub color: Option<String>,
+    pub updated: String,
+    pub deleted_at: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoteDto {
+    pub id: String,
+    pub notebook_id: Option<String>,
+    pub title: String,
+    pub body_text: String,
+    pub updated: String,
+    pub pinned: bool,
+    pub deleted_at: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchHit {
+    pub id: String,
+    pub title: String,
+    pub score: f64,
+}
+
+// ── Health ────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn health(_state: State<'_, AppState>) -> HealthResponse {
+    HealthResponse { ok: true, version: env!("CARGO_PKG_VERSION") }
+}
+
+// ── Notebooks ─────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn create_notebook(
+    state: State<'_, AppState>,
+    name: String,
+    stack: Option<String>,
+    color: Option<String>,
+) -> Result<NotebookDto, String> {
+    use jotly_core::Notebook;
+    use jotly_store::NotebookRepo;
+    use chrono::Utc;
+
+    let id = EntityId::now_v7();
+    let now = Utc::now();
+    let nb = Notebook { id, name, stack, parent_id: None, color, created: now, updated: now, deleted_at: None };
+    let conn = open_db(&state)?;
+    let repo = NotebookRepo::new(&conn);
+    repo.insert(&nb).map_err(|e| e.to_string())?;
+    Ok(NotebookDto {
+        id: id.to_string(),
+        name: nb.name,
+        stack: nb.stack,
+        color: nb.color,
+        updated: nb.updated.to_rfc3339(),
+        deleted_at: None,
+    })
+}
+
+#[tauri::command]
+pub fn list_notebooks(state: State<'_, AppState>) -> Result<Vec<NotebookDto>, String> {
+    use jotly_store::NotebookRepo;
+    let conn = open_db(&state)?;
+    let repo = NotebookRepo::new(&conn);
+    let list = repo.list().map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|n| NotebookDto {
+        id: n.id.to_string(),
+        name: n.name,
+        stack: n.stack,
+        color: n.color,
+        updated: n.updated.to_rfc3339(),
+        deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
+    }).collect())
+}
+
+#[tauri::command]
+pub fn update_notebook(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+    stack: Option<String>,
+    color: Option<String>,
+) -> Result<NotebookDto, String> {
+    use jotly_core::Notebook;
+    use jotly_store::NotebookRepo;
+    use chrono::Utc;
+
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = NotebookRepo::new(&conn);
+    let list = repo.list().map_err(|e| e.to_string())?;
+    let mut existing = list.into_iter().find(|n| n.id == uuid).ok_or_else(|| "notebook not found".to_string())?;
+    existing.name = name;
+    existing.stack = stack;
+    existing.color = color;
+    existing.updated = Utc::now();
+    repo.update(&existing).map_err(|e| e.to_string())?;
+    Ok(NotebookDto {
+        id: existing.id.to_string(),
+        name: existing.name,
+        stack: existing.stack,
+        color: existing.color,
+        updated: existing.updated.to_rfc3339(),
+        deleted_at: existing.deleted_at.map(|d| d.to_rfc3339()),
+    })
+}
+
+#[tauri::command]
+pub fn delete_notebook(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::NotebookRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = NotebookRepo::new(&conn);
+    repo.soft_delete(uuid).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn restore_notebook(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::NotebookRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = NotebookRepo::new(&conn);
+    repo.restore(uuid).map(|_| ()).map_err(|e| e.to_string())
+}
+
+// ── Tags ──────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn create_tag(
+    state: State<'_, AppState>,
+    name: String,
+    parent_id: Option<String>,
+    color: Option<String>,
+) -> Result<TagDto, String> {
+    use jotly_core::Tag;
+    use jotly_store::TagRepo;
+    use chrono::Utc;
+
+    let id = EntityId::now_v7();
+    let now = Utc::now();
+    let pid = parent_id.as_ref().and_then(|s| parse_id(s).ok());
+    let tag = Tag { id, name, parent_id: pid, color, created: now, updated: now, deleted_at: None };
+    let conn = open_db(&state)?;
+    let repo = TagRepo::new(&conn);
+    repo.insert(&tag).map_err(|e| e.to_string())?;
+    Ok(TagDto {
+        id: id.to_string(),
+        name: tag.name,
+        parent_id: tag.parent_id.map(|i| i.to_string()),
+        color: tag.color,
+        updated: tag.updated.to_rfc3339(),
+        deleted_at: None,
+    })
+}
+
+#[tauri::command]
+pub fn list_tags(state: State<'_, AppState>) -> Result<Vec<TagDto>, String> {
+    use jotly_store::TagRepo;
+    let conn = open_db(&state)?;
+    let repo = TagRepo::new(&conn);
+    let list = repo.list().map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|t| TagDto {
+        id: t.id.to_string(),
+        name: t.name,
+        parent_id: t.parent_id.map(|i| i.to_string()),
+        color: t.color,
+        updated: t.updated.to_rfc3339(),
+        deleted_at: t.deleted_at.map(|d| d.to_rfc3339()),
+    }).collect())
+}
+
+#[tauri::command]
+pub fn update_tag(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+    parent_id: Option<String>,
+    color: Option<String>,
+) -> Result<TagDto, String> {
+    use jotly_core::Tag;
+    use jotly_store::TagRepo;
+    use chrono::Utc;
+
+    let uuid = parse_id(&id)?;
+    let pid = parent_id.as_ref().and_then(|s| parse_id(s).ok());
+    let conn = open_db(&state)?;
+    let repo = TagRepo::new(&conn);
+    let list = repo.list().map_err(|e| e.to_string())?;
+    let mut existing = list.into_iter().find(|t| t.id == uuid).ok_or_else(|| "tag not found".to_string())?;
+    existing.name = name;
+    existing.parent_id = pid;
+    existing.color = color;
+    existing.updated = Utc::now();
+    repo.update(&existing).map_err(|e| e.to_string())?;
+    Ok(TagDto {
+        id: existing.id.to_string(),
+        name: existing.name,
+        parent_id: existing.parent_id.map(|i| i.to_string()),
+        color: existing.color,
+        updated: existing.updated.to_rfc3339(),
+        deleted_at: existing.deleted_at.map(|d| d.to_rfc3339()),
+    })
+}
+
+#[tauri::command]
+pub fn delete_tag(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::TagRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = TagRepo::new(&conn);
+    repo.soft_delete(uuid).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn restore_tag(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::TagRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = TagRepo::new(&conn);
+    repo.restore(uuid).map(|_| ()).map_err(|e| e.to_string())
+}
+
+// ── Notes ─────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn create_note(
+    state: State<'_, AppState>,
+    title: String,
+    body: String,
+    notebook_id: Option<String>,
+) -> Result<NoteDto, String> {
+    use jotly_core::Note;
+    use jotly_store::NoteRepo;
+    use chrono::Utc;
+
+    let id = EntityId::now_v7();
+    let now = Utc::now();
+    let nb_id = notebook_id.as_ref().and_then(|s| parse_id(s).ok());
+    let note = Note {
+        id, notebook_id: nb_id, title, body_ydoc: body.as_bytes().to_vec(),
+        body_text: body.clone(), created: now, updated: now,
+        pinned: false, encrypted: false, source_url: None, location: None, deleted_at: None,
+    };
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    repo.insert(&note).map_err(|e| e.to_string())?;
+    Ok(NoteDto {
+        id: id.to_string(),
+        notebook_id: note.notebook_id.map(|i| i.to_string()),
+        title: note.title,
+        body_text: note.body_text,
+        updated: note.updated.to_rfc3339(),
+        pinned: note.pinned,
+        deleted_at: None,
+    })
+}
+
+#[tauri::command]
+pub fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteDto>, String> {
+    use jotly_store::NoteRepo;
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let list = repo.list().map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|n| NoteDto {
+        id: n.id.to_string(),
+        notebook_id: n.notebook_id.map(|i| i.to_string()),
+        title: n.title,
+        body_text: n.body_text.clone(),
+        updated: n.updated.to_rfc3339(),
+        pinned: n.pinned,
+        deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
+    }).collect())
+}
+
+#[tauri::command]
+pub fn list_trashed_notes(state: State<'_, AppState>) -> Result<Vec<NoteDto>, String> {
+    use jotly_store::NoteRepo;
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let list = repo.list_trashed().map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|n| NoteDto {
+        id: n.id.to_string(),
+        notebook_id: n.notebook_id.map(|i| i.to_string()),
+        title: n.title,
+        body_text: n.body_text.clone(),
+        updated: n.updated.to_rfc3339(),
+        pinned: n.pinned,
+        deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
+    }).collect())
+}
+
+#[tauri::command]
+pub fn get_note(state: State<'_, AppState>, id: String) -> Result<Option<NoteDto>, String> {
+    use jotly_store::NoteRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let note = repo.get(uuid).map_err(|e| e.to_string())?;
+    Ok(note.map(|n| NoteDto {
+        id: n.id.to_string(),
+        notebook_id: n.notebook_id.map(|i| i.to_string()),
+        title: n.title,
+        body_text: n.body_text,
+        updated: n.updated.to_rfc3339(),
+        pinned: n.pinned,
+        deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
+    }))
+}
+
+#[tauri::command]
+pub fn update_note(
+    state: State<'_, AppState>,
+    id: String,
+    title: String,
+    body: String,
+    notebook_id: Option<String>,
+    pinned: Option<bool>,
+) -> Result<NoteDto, String> {
+    use jotly_core::Note;
+    use jotly_store::NoteRepo;
+    use chrono::Utc;
+
+    let uuid = parse_id(&id)?;
+    let nb_id = notebook_id.as_ref().and_then(|s| parse_id(s).ok());
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let mut note = repo.get(uuid).map_err(|e| e.to_string())?.ok_or_else(|| "note not found".to_string())?;
+    note.title = title;
+    note.notebook_id = nb_id;
+    note.body_ydoc = body.as_bytes().to_vec();
+    note.body_text = body.clone();
+    note.updated = Utc::now();
+    if let Some(p) = pinned { note.pinned = p; }
+    repo.update(&note).map_err(|e| e.to_string())?;
+    Ok(NoteDto {
+        id: note.id.to_string(),
+        notebook_id: note.notebook_id.map(|i| i.to_string()),
+        title: note.title,
+        body_text: note.body_text,
+        updated: note.updated.to_rfc3339(),
+        pinned: note.pinned,
+        deleted_at: note.deleted_at.map(|d| d.to_rfc3339()),
+    })
+}
+
+#[tauri::command]
+pub fn soft_delete_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::NoteRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    repo.soft_delete(uuid).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn restore_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::NoteRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    repo.restore(uuid).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn move_note(
+    state: State<'_, AppState>,
+    id: String,
+    notebook_id: Option<String>,
+) -> Result<NoteDto, String> {
+    use jotly_core::Note;
+    use jotly_store::NoteRepo;
+    use chrono::Utc;
+
+    let uuid = parse_id(&id)?;
+    let nb_id = notebook_id.as_ref().and_then(|s| parse_id(s).ok());
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let mut note = repo.get(uuid).map_err(|e| e.to_string())?.ok_or_else(|| "note not found".to_string())?;
+    note.notebook_id = nb_id;
+    note.updated = Utc::now();
+    repo.update(&note).map_err(|e| e.to_string())?;
+    Ok(NoteDto {
+        id: note.id.to_string(),
+        notebook_id: note.notebook_id.map(|i| i.to_string()),
+        title: note.title,
+        body_text: note.body_text.clone(),
+        updated: note.updated.to_rfc3339(),
+        pinned: note.pinned,
+        deleted_at: note.deleted_at.map(|d| d.to_rfc3339()),
+    })
+}
+
+#[tauri::command]
+pub fn set_note_tags(
+    state: State<'_, AppState>,
+    note_id: String,
+    tag_ids: Vec<String>,
+) -> Result<(), String> {
+    use jotly_store::NoteTagRepo;
+    let uuid = parse_id(&note_id)?;
+    let parsed_tags: Result<Vec<EntityId>, _> = tag_ids.iter().map(|s| parse_id(s)).collect();
+    let tag_ids = parsed_tags.map_err(|e| e.to_string())?;
+    let conn = open_db(&state)?;
+    let repo = NoteTagRepo::new(&conn);
+    repo.set_for_note(uuid, &tag_ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn search_notes(state: State<'_, AppState>, query: String) -> Result<Vec<SearchHit>, String> {
+    use jotly_search::{build_sql_filters, parse, to_fts};
+    use jotly_store::NoteRepo;
+    use chrono::Utc;
+
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+
+    let pq = parse(&query).map_err(|e| e.to_string())?;
+    let (fts_match, _fts_filters) = to_fts(&pq);
+    let sql_filters = build_sql_filters(&pq);
+
+    // Build the full query: FTS5 MATCH + SQL filters + ordering by updated DESC
+    let mut sql = String::from(
+        "SELECT n.id,n.notebook_id,n.title,n.body_ydoc,n.body_text,n.created,n.updated,n.pinned,n.encrypted,n.source_url,n.location,n.deleted_at
+         FROM notes n JOIN notes_fts f ON f.rowid = n.rowid
+         WHERE notes_fts MATCH ?1 AND n.deleted_at IS NULL"
+    );
+    for f in &sql_filters {
+        sql.push_str(&format!(" AND {}", f));
+    }
+    sql.push_str(" ORDER BY n.updated DESC LIMIT 50");
+
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let mut results = Vec::new();
+    let rows = stmt
+        .query_map(rusqlite::params![fts_match], |row| {
+            let id_bytes: Vec<u8> = row.get(0).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let id = EntityId::from_slice(&id_bytes)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
+                .to_string();
+            let notebook_id = row
+                .get::<_, Option<Vec<u8>>>(1)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
+                .map(|b| {
+                    EntityId::from_slice(&b)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                        .map(|u| u.to_string())
+                })
+                .transpose()?;
+            Ok(NoteDto {
+                id,
+                notebook_id,
+                title: row.get(2).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                body_text: row.get(4).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                updated: row.get::<_, String>(6).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                pinned: row.get::<_, i32>(7).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))? != 0,
+                deleted_at: row.get::<_, Option<String>>(11).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        results.push(row.map_err(|e| e.to_string())?);
+    }
+
+    Ok(results.into_iter().map(|n| SearchHit {
+        id: n.id,
+        title: n.title,
+        score: 1.0,
+    }).collect())
+}
+
+// ── Note tags listing ─────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_note_tags(state: State<'_, AppState>, note_id: String) -> Result<Vec<TagDto>, String> {
+    use jotly_store::{NoteRepo, NoteTagRepo, TagRepo};
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let tag_repo = TagRepo::new(&conn);
+    let note_tag_repo = NoteTagRepo::new(&conn);
+    let ids = note_tag_repo.tags_for_note(uuid).map_err(|e| e.to_string())?;
+    let all_tags = tag_repo.list().map_err(|e| e.to_string())?;
+    let id_set: std::collections::HashSet<EntityId> = ids.into_iter().collect();
+    Ok(all_tags.into_iter()
+        .filter(|t| id_set.contains(&t.id))
+        .map(|t| TagDto {
+            id: t.id.to_string(),
+            name: t.name,
+            parent_id: t.parent_id.map(|i| i.to_string()),
+            color: t.color,
+            updated: t.updated.to_rfc3339(),
+            deleted_at: t.deleted_at.map(|d| d.to_rfc3339()),
+        })
+        .collect())
+}
+
+// ── Note links ────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_note_backlinks(state: State<'_, AppState>, note_id: String) -> Result<Vec<NoteDto>, String> {    use jotly_store::{NoteLinkRepo, NoteRepo};
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let link_repo = NoteLinkRepo::new(&conn);
+    let note_repo = NoteRepo::new(&conn);
+    let ids = link_repo.backlinks_for(uuid).map_err(|e| e.to_string())?;
+    let all_notes = note_repo.list().map_err(|e| e.to_string())?;
+    let id_set: std::collections::HashSet<EntityId> = ids.into_iter().collect();
+    Ok(all_notes.into_iter()
+        .filter(|n| id_set.contains(&n.id))
+        .map(|n| NoteDto {
+            id: n.id.to_string(),
+            notebook_id: n.notebook_id.map(|i| i.to_string()),
+            title: n.title,
+            body_text: n.body_text.clone(),
+            updated: n.updated.to_rfc3339(),
+            pinned: n.pinned,
+            deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
+        })
+        .collect())
+}
+
+// ── Saved searches ────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct SavedSearchDto {
+    pub id: String,
+    pub name: String,
+    pub query: String,
+    pub updated: String,
+}
+
+#[tauri::command]
+pub fn list_saved_searches(state: State<'_, AppState>) -> Result<Vec<SavedSearchDto>, String> {
+    use jotly_store::SavedSearchRepo;
+    let conn = open_db(&state)?;
+    let repo = SavedSearchRepo::new(&conn);
+    let list = repo.list().map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|s| SavedSearchDto {
+        id: s.id.to_string(),
+        name: s.name,
+        query: s.query,
+        updated: s.updated.to_rfc3339(),
+    }).collect())
+}
+
+#[tauri::command]
+pub fn create_saved_search(
+    state: State<'_, AppState>,
+    name: String,
+    query: String,
+) -> Result<SavedSearchDto, String> {
+    use jotly_core::SavedSearch;
+    use jotly_store::SavedSearchRepo;
+    use chrono::Utc;
+
+    let now = Utc::now();
+    let s = SavedSearch {
+        id: EntityId::now_v7(),
+        name,
+        query,
+        created: now,
+        updated: now,
+    };
+    let conn = open_db(&state)?;
+    let repo = SavedSearchRepo::new(&conn);
+    repo.insert(&s).map_err(|e| e.to_string())?;
+    Ok(SavedSearchDto {
+        id: s.id.to_string(),
+        name: s.name,
+        query: s.query,
+        updated: s.updated.to_rfc3339(),
+    })
+}
+
+#[tauri::command]
+pub fn delete_saved_search(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::SavedSearchRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = SavedSearchRepo::new(&conn);
+    repo.delete(uuid).map_err(|e| e.to_string())
+}
+
+// ── Structured search (filters UI + command palette) ─────────────────────
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SearchFilters {
+    pub text: Option<String>,
+    pub notebook_id: Option<String>,
+    pub tag_ids: Option<Vec<String>>,
+    pub include_deleted: Option<bool>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SearchResponse {
+    pub hits: Vec<SearchHit>,
+    pub query: String,
+    pub total: i32,
+}
+
+#[tauri::command]
+pub fn search_with_filters(
+    state: State<'_, AppState>,
+    filters: SearchFilters,
+) -> Result<SearchResponse, String> {
+    use jotly_search::{build_sql_filters, parse, to_fts};
+    use jotly_store::NoteRepo;
+
+    let mut text = filters.text.unwrap_or_default();
+    if let Some(nb) = &filters.notebook_id {
+        text.push_str(&format!(" notebook:{}", nb));
+    }
+    for tag in filters.tag_ids.unwrap_or_default() {
+        text.push_str(&format!(" tag:{}", tag));
+    }
+
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let pq = parse(&text).map_err(|e| e.to_string())?;
+    let (fts_match, _) = to_fts(&pq);
+    let _sql_filters = build_sql_filters(&pq);
+
+    let results = repo.search(&fts_match, 50).map_err(|e| e.to_string())?;
+    let hits: Vec<SearchHit> = results.into_iter().map(|n| SearchHit {
+        id: n.id.to_string(),
+        title: n.title,
+        score: 1.0,
+    }).collect();
+    let total = hits.len() as i32;
+    Ok(SearchResponse { hits, query: text, total })
+}
+
+// ── Attachments ───────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct AttachmentDto {
+    pub id: String,
+    pub note_id: Option<String>,
+    pub hash: String,
+    pub mime: String,
+    pub size: u64,
+    pub filename: String,
+    pub ocr_status: String,
+    pub ocr_text: Option<String>,
+    pub created: String,
+}
+
+fn blob_store(state: &State<'_, AppState>) -> Result<jotly_store::BlobStore, String> {
+    let db = state.db_path().map_err(|e| e.to_string())?;
+    let root = db.parent().map(|p| p.join("blobs-root")).unwrap_or_else(|| std::path::PathBuf::from("blobs-root"));
+    jotly_store::BlobStore::new(root).map_err(|e| e.to_string())
+}
+
+fn to_attachment_dto(a: jotly_core::Attachment) -> AttachmentDto {
+    let ocr_status = match a.ocr_status {
+        jotly_core::OcrStatus::Pending => "pending",
+        jotly_core::OcrStatus::Indexed => "indexed",
+        jotly_core::OcrStatus::Failed => "failed",
+        jotly_core::OcrStatus::Skipped => "skipped",
+    };
+    AttachmentDto {
+        id: a.id.to_string(),
+        note_id: a.note_id.map(|i| i.to_string()),
+        hash: a.hash,
+        mime: a.mime,
+        size: a.size,
+        filename: a.filename,
+        ocr_status: ocr_status.to_string(),
+        ocr_text: a.ocr_text,
+        created: a.created.to_rfc3339(),
+    }
+}
+
+/// Store an attachment's bytes (content-addressed) and record its metadata.
+#[tauri::command]
+pub fn add_attachment(
+    state: State<'_, AppState>,
+    note_id: Option<String>,
+    filename: String,
+    mime: String,
+    bytes: Vec<u8>,
+) -> Result<AttachmentDto, String> {
+    use jotly_core::Attachment;
+    use jotly_store::AttachmentRepo;
+    use chrono::Utc;
+
+    let store = blob_store(&state)?;
+    let stored = store.put_bytes(&bytes).map_err(|e| e.to_string())?;
+
+    let note_uuid = match note_id {
+        Some(s) => Some(parse_id(&s)?),
+        None => None,
+    };
+    // Image/PDF attachments start pending OCR; other types are skipped.
+    let is_indexable = mime.starts_with("image/") || mime == "application/pdf";
+    let status = if is_indexable { jotly_core::OcrStatus::Pending } else { jotly_core::OcrStatus::Skipped };
+
+    let att = Attachment {
+        id: EntityId::now_v7(),
+        note_id: note_uuid,
+        hash: stored.hash,
+        mime,
+        size: stored.size,
+        filename,
+        ocr_text: None,
+        ocr_status: status,
+        created: Utc::now(),
+    };
+    let conn = open_db(&state)?;
+    let repo = AttachmentRepo::new(&conn);
+    repo.insert(&att).map_err(|e| e.to_string())?;
+    Ok(to_attachment_dto(att))
+}
+
+#[tauri::command]
+pub fn list_attachments(state: State<'_, AppState>, note_id: String) -> Result<Vec<AttachmentDto>, String> {
+    use jotly_store::AttachmentRepo;
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let repo = AttachmentRepo::new(&conn);
+    let list = repo.list_for_note(uuid).map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(to_attachment_dto).collect())
+}
+
+/// Extract text from a PDF attachment and store it as its OCR text.
+#[tauri::command]
+pub fn extract_pdf_text_cmd(state: State<'_, AppState>, attachment_id: String) -> Result<String, String> {
+    use jotly_store::AttachmentRepo;
+    let uuid = parse_id(&attachment_id)?;
+    let store = blob_store(&state)?;
+    let conn = open_db(&state)?;
+    let repo = AttachmentRepo::new(&conn);
+    let all = repo.list_all().map_err(|e| e.to_string())?;
+    let att = all.into_iter().find(|a| a.id == uuid).ok_or_else(|| "attachment not found".to_string())?;
+    let path = store.path_for(&att.hash).map_err(|e| e.to_string())?;
+    let text = jotly_ocr::extract_pdf_text(&path).map_err(|e| e.to_string())?;
+    let normalized = jotly_ocr::normalize_text(&text);
+    repo.set_ocr(uuid, jotly_core::OcrStatus::Indexed, Some(&normalized)).map_err(|e| e.to_string())?;
+    Ok(normalized)
+}
+
+/// Run OCR on all pending attachments using the platform engine (falls back to
+/// the deterministic mock engine when no native engine is compiled).
+#[tauri::command]
+pub fn run_pending_ocr(state: State<'_, AppState>) -> Result<Vec<AttachmentDto>, String> {
+    use jotly_store::AttachmentRepo;
+    let store = blob_store(&state)?;
+    let conn = open_db(&state)?;
+    let repo = AttachmentRepo::new(&conn);
+    let pending = repo.pending_ocr().map_err(|e| e.to_string())?;
+    if pending.is_empty() {
+        return Ok(vec![]);
+    }
+
+    // Choose engine: native platform engine when available, otherwise mock.
+    let engine: Box<dyn jotly_ocr::OcrEngine> = platform_ocr_engine();
+    let (queue, rx) = jotly_ocr::OcrQueue::new(engine, 32);
+    let mut queued = 0;
+    for att in &pending {
+        let path = match store.path_for(&att.hash) {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        if queue.enqueue(jotly_ocr::OcrJob::new(att.id, path)) {
+            queued += 1;
+        }
+    }
+    let mut done = Vec::new();
+    for _ in 0..queued {
+        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(job) => {
+                let text = job.result.as_ref().map(|r| jotly_ocr::normalize_text(&r.text));
+                let status = match job.status {
+                    jotly_ocr::OcrJobStatus::Completed => jotly_core::OcrStatus::Indexed,
+                    _ => jotly_core::OcrStatus::Failed,
+                };
+                repo.set_ocr(job.attachment_id, status, text.as_deref()).map_err(|e| e.to_string())?;
+            }
+            Err(_) => break,
+        }
+    }
+    // Return refreshed list.
+    let refreshed = repo.list_all().map_err(|e| e.to_string())?;
+    for att in refreshed {
+        done.push(to_attachment_dto(att));
+    }
+    Ok(done)
+}
+
+/// Select the OCR engine for this build.
+fn platform_ocr_engine() -> Box<dyn jotly_ocr::OcrEngine> {
+    // Native macOS Vision / Windows.Media.Ocr adapters are selected here at
+    // packaging time. Until those bindings are compiled into the build we use
+    // the deterministic mock engine so the pipeline is exercised end-to-end.
+    Box::new(jotly_ocr::MockOcrEngine)
+}
+
+/// Search OCR text across attachments (returns notes whose attachments match).
+#[tauri::command]
+pub fn search_attachment_text(state: State<'_, AppState>, query: String) -> Result<Vec<AttachmentDto>, String> {
+    use jotly_store::AttachmentRepo;
+    if query.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let conn = open_db(&state)?;
+    let repo = AttachmentRepo::new(&conn);
+    let ids = repo.search_ocr(&query).map_err(|e| e.to_string())?;
+    let all = repo.list_all().map_err(|e| e.to_string())?;
+    let id_set: std::collections::HashSet<EntityId> = ids.into_iter().map(|(id, _, _)| id).collect();
+    Ok(all.into_iter().filter(|a| id_set.contains(&a.id)).map(to_attachment_dto).collect())
+}
+
+#[tauri::command]
+pub fn library_size(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    use jotly_store::AttachmentRepo;
+    let conn = open_db(&state)?;
+    let repo = AttachmentRepo::new(&conn);
+    let meta = repo.total_size().map_err(|e| e.to_string())?;
+    let store = blob_store(&state)?;
+    let blobs = store.total_size().map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "attachmentsDbBytes": meta, "blobStoreBytes": blobs }))
+}
+
+// ── Tasks ─────────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct TaskDto {
+    pub id: String,
+    pub note_id: Option<String>,
+    pub title: String,
+    pub done: bool,
+    pub due_at: Option<String>,
+    pub remind_at: Option<String>,
+    pub repeat_rule: Option<String>,
+    pub priority: String,
+    pub assignee: Option<String>,
+    pub created: String,
+    pub updated: String,
+}
+
+fn to_task_dto(t: jotly_core::Task) -> TaskDto {
+    let priority = match t.priority {
+        jotly_core::TaskPriority::Low => "low",
+        jotly_core::TaskPriority::Normal => "normal",
+        jotly_core::TaskPriority::High => "high",
+    };
+    TaskDto {
+        id: t.id.to_string(),
+        note_id: t.note_id.map(|i| i.to_string()),
+        title: t.title,
+        done: t.done,
+        due_at: t.due_at.map(|d| d.to_rfc3339()),
+        remind_at: t.remind_at.map(|d| d.to_rfc3339()),
+        repeat_rule: t.repeat_rule,
+        priority: priority.to_string(),
+        assignee: t.assignee,
+        created: t.created.to_rfc3339(),
+        updated: t.updated.to_rfc3339(),
+    }
+}
+
+#[tauri::command]
+pub fn create_task(
+    state: State<'_, AppState>,
+    title: String,
+    note_id: Option<String>,
+    due_at: Option<String>,
+    priority: Option<String>,
+    repeat_rule: Option<String>,
+) -> Result<TaskDto, String> {
+    use jotly_core::{Task, TaskPriority};
+    use jotly_store::TaskRepo;
+    use chrono::{DateTime, Utc};
+
+    let now = Utc::now();
+    let due = due_at.as_ref().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|d| d.with_timezone(&Utc));
+    let pri = match priority.as_deref() {
+        Some("low") => TaskPriority::Low,
+        Some("high") => TaskPriority::High,
+        _ => TaskPriority::Normal,
+    };
+    let task = Task {
+        id: EntityId::now_v7(),
+        note_id: note_id.as_ref().and_then(|s| parse_id(s).ok()),
+        title,
+        done: false,
+        due_at: due,
+        remind_at: due,
+        repeat_rule,
+        priority: pri,
+        assignee: None,
+        created: now,
+        updated: now,
+        deleted_at: None,
+    };
+    let conn = open_db(&state)?;
+    let repo = TaskRepo::new(&conn);
+    repo.insert(&task).map_err(|e| e.to_string())?;
+    Ok(to_task_dto(task))
+}
+
+#[tauri::command]
+pub fn list_tasks(state: State<'_, AppState>) -> Result<Vec<TaskDto>, String> {
+    use jotly_store::TaskRepo;
+    let conn = open_db(&state)?;
+    let repo = TaskRepo::new(&conn);
+    Ok(repo.list().map_err(|e| e.to_string())?.into_iter().map(to_task_dto).collect())
+}
+
+#[tauri::command]
+pub fn list_tasks_bucket(state: State<'_, AppState>, bucket: String) -> Result<Vec<TaskDto>, String> {
+    use jotly_store::TaskRepo;
+    let conn = open_db(&state)?;
+    let repo = TaskRepo::new(&conn);
+    Ok(repo.list_bucket(&bucket).map_err(|e| e.to_string())?.into_iter().map(to_task_dto).collect())
+}
+
+#[tauri::command]
+pub fn toggle_task(state: State<'_, AppState>, id: String, done: bool) -> Result<(), String> {
+    use jotly_store::TaskRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    TaskRepo::new(&conn).toggle_done(uuid, done).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_task(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::TaskRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    TaskRepo::new(&conn).soft_delete(uuid).map_err(|e| e.to_string())
+}
+
+// ── Reminders ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct ReminderDto {
+    pub id: String,
+    pub target_type: String,
+    pub target_id: String,
+    pub fire_at: String,
+    pub fired: bool,
+}
+
+#[tauri::command]
+pub fn create_reminder(
+    state: State<'_, AppState>,
+    target_id: String,
+    target_type: String,
+    fire_at: String,
+) -> Result<ReminderDto, String> {
+    use jotly_core::{Reminder, ReminderTarget};
+    use jotly_store::ReminderRepo;
+    use chrono::{DateTime, Utc};
+
+    let fire = DateTime::parse_from_rfc3339(&fire_at).map_err(|e| e.to_string())?.with_timezone(&Utc);
+    let tt = if target_type == "task" { ReminderTarget::Task } else { ReminderTarget::Note };
+    let r = Reminder {
+        id: EntityId::now_v7(),
+        target_type: tt,
+        target_id: parse_id(&target_id)?,
+        fire_at: fire,
+        fired: false,
+        snoozed_until: None,
+    };
+    let conn = open_db(&state)?;
+    ReminderRepo::new(&conn).insert(&r).map_err(|e| e.to_string())?;
+    Ok(ReminderDto {
+        id: r.id.to_string(),
+        target_type: target_type,
+        target_id: r.target_id.to_string(),
+        fire_at: r.fire_at.to_rfc3339(),
+        fired: false,
+    })
+}
+
+#[tauri::command]
+pub fn list_reminders(state: State<'_, AppState>) -> Result<Vec<ReminderDto>, String> {
+    use jotly_store::ReminderRepo;
+    let conn = open_db(&state)?;
+    let list = ReminderRepo::new(&conn).list().map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|r| ReminderDto {
+        id: r.id.to_string(),
+        target_type: match r.target_type { jotly_core::ReminderTarget::Task => "task", jotly_core::ReminderTarget::Note => "note" }.to_string(),
+        target_id: r.target_id.to_string(),
+        fire_at: r.fire_at.to_rfc3339(),
+        fired: r.fired,
+    }).collect())
+}
+
+/// Return the reminders due right now (used by the scheduler / tests).
+#[tauri::command]
+pub fn due_reminders(state: State<'_, AppState>) -> Result<Vec<ReminderDto>, String> {
+    use jotly_store::ReminderRepo;
+    let conn = open_db(&state)?;
+    let now = chrono::Utc::now();
+    let list = ReminderRepo::new(&conn).due_now(now).map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|r| ReminderDto {
+        id: r.id.to_string(),
+        target_type: match r.target_type { jotly_core::ReminderTarget::Task => "task", jotly_core::ReminderTarget::Note => "note" }.to_string(),
+        target_id: r.target_id.to_string(),
+        fire_at: r.fire_at.to_rfc3339(),
+        fired: r.fired,
+    }).collect())
+}
+
+#[tauri::command]
+pub fn mark_reminder_fired(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::ReminderRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    ReminderRepo::new(&conn).mark_fired(uuid).map_err(|e| e.to_string())
+}
+
+// ── Templates ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct TemplateDto {
+    pub id: String,
+    pub name: String,
+    pub body: String,
+    pub variables: Vec<String>,
+    pub builtin: bool,
+    pub updated: String,
+}
+
+fn to_template_dto(t: jotly_core::Template) -> TemplateDto {
+    TemplateDto {
+        id: t.id.to_string(),
+        name: t.name,
+        body: t.body,
+        variables: t.variables,
+        builtin: t.builtin,
+        updated: t.updated.to_rfc3339(),
+    }
+}
+
+#[tauri::command]
+pub fn list_templates(state: State<'_, AppState>) -> Result<Vec<TemplateDto>, String> {
+    use jotly_store::TemplateRepo;
+    let conn = open_db(&state)?;
+    let repo = TemplateRepo::new(&conn);
+    repo.seed_builtins().map_err(|e| e.to_string())?;
+    Ok(repo.list().map_err(|e| e.to_string())?.into_iter().map(to_template_dto).collect())
+}
+
+#[tauri::command]
+pub fn save_note_as_template(
+    state: State<'_, AppState>,
+    note_id: String,
+    name: String,
+) -> Result<TemplateDto, String> {
+    use jotly_core::{Template, extract_wikilinks};
+    use jotly_store::{NoteRepo, TemplateRepo};
+    use chrono::Utc;
+
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let note = NoteRepo::new(&conn).get(uuid).map_err(|e| e.to_string())?
+        .ok_or_else(|| "note not found".to_string())?;
+    let mut vars = Vec::new();
+    for v in ["date", "time", "title", "cursor"] {
+        if note.body_text.contains(&format!("{{{{{}}}}}", v)) { vars.push(v.to_string()); }
+    }
+    let _ = extract_wikilinks(&note.body_text);
+    let now = Utc::now();
+    let t = Template {
+        id: EntityId::now_v7(),
+        name,
+        body: format!("# {{title}}\n\n{}", note.body_text),
+        variables: vars,
+        builtin: false,
+        created: now,
+        updated: now,
+    };
+    TemplateRepo::new(&conn).insert(&t).map_err(|e| e.to_string())?;
+    Ok(to_template_dto(t))
+}
+
+/// Render a template body with variables substituted.
+#[tauri::command]
+pub fn render_template(template_id: String, title: String, body: Option<String>) -> Result<String, String> {
+    let now = chrono::Local::now();
+    let src = body.unwrap_or_default();
+    Ok(jotly_core::template::render(&src, &title, now))
+}
+
+// ── Note links ────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn sync_note_links(state: State<'_, AppState>, note_id: String) -> Result<Vec<String>, String> {
+    use jotly_core::extract_wikilinks;
+    use jotly_store::{NoteLinkRepo, NoteRepo};
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let note_repo = NoteRepo::new(&conn);
+    let link_repo = NoteLinkRepo::new(&conn);
+    let note = note_repo.get(uuid).map_err(|e| e.to_string())?.ok_or_else(|| "note not found".to_string())?;
+    let targets = extract_wikilinks(&note.body_text);
+    let all = note_repo.list().map_err(|e| e.to_string())?;
+    let mut linked = Vec::new();
+    for target in targets {
+        if let Some(other) = all.iter().find(|n| n.title == target && n.id != uuid) {
+            link_repo.add(uuid, other.id).map_err(|e| e.to_string())?;
+            linked.push(other.id.to_string());
+        }
+    }
+    Ok(linked)
+}
+
+// ── Version history ───────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct VersionDto {
+    pub id: String,
+    pub note_id: String,
+    pub snapshot_len: usize,
+    pub created: String,
+    pub author: Option<String>,
+}
+
+#[tauri::command]
+pub fn list_note_versions(state: State<'_, AppState>, note_id: String) -> Result<Vec<VersionDto>, String> {
+    use jotly_store::NoteVersionRepo;
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let list = NoteVersionRepo::new(&conn).list_for_note(uuid).map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|v| VersionDto {
+        id: v.id.to_string(),
+        note_id: v.note_id.to_string(),
+        snapshot_len: v.snapshot.len(),
+        created: v.created.to_rfc3339(),
+        author: v.author,
+    }).collect())
+}
+
+/// Snapshot the current note body into history (called on significant edits).
+#[tauri::command]
+pub fn snapshot_note(state: State<'_, AppState>, note_id: String, author: Option<String>) -> Result<VersionDto, String> {
+    use jotly_core::NoteVersion;
+    use jotly_store::{NoteRepo, NoteVersionRepo};
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let note = NoteRepo::new(&conn).get(uuid).map_err(|e| e.to_string())?
+        .ok_or_else(|| "note not found".to_string())?;
+    let v = NoteVersion {
+        id: EntityId::now_v7(),
+        note_id: uuid,
+        snapshot: note.body_ydoc.clone(),
+        created: chrono::Utc::now(),
+        author,
+    };
+    let repo = NoteVersionRepo::new(&conn);
+    repo.insert(&v).map_err(|e| e.to_string())?;
+    // Thin to newest 50 per note.
+    repo.prune(uuid, 50).map_err(|e| e.to_string())?;
+    Ok(VersionDto {
+        id: v.id.to_string(),
+        note_id: uuid.to_string(),
+        snapshot_len: v.snapshot.len(),
+        created: v.created.to_rfc3339(),
+        author: v.author,
+    })
+}
+
+/// Restore a note body from a snapshot (the current body is snapshotted first).
+#[tauri::command]
+pub fn restore_note_version(state: State<'_, AppState>, version_id: String) -> Result<(), String> {
+    use jotly_core::NoteVersion;
+    use jotly_store::{NoteRepo, NoteVersionRepo};
+    let vid = parse_id(&version_id)?;
+    let conn = open_db(&state)?;
+    let v = NoteVersionRepo::new(&conn).get(vid).map_err(|e| e.to_string())?
+        .ok_or_else(|| "version not found".to_string())?;
+    let note_repo = NoteRepo::new(&conn);
+    let mut note = note_repo.get(v.note_id).map_err(|e| e.to_string())?
+        .ok_or_else(|| "note not found".to_string())?;
+    // snapshot current before overwriting
+    let _ = NoteVersionRepo::new(&conn).insert(&NoteVersion {
+        id: EntityId::now_v7(),
+        note_id: note.id,
+        snapshot: note.body_ydoc.clone(),
+        created: chrono::Utc::now(),
+        author: Some("pre-restore".into()),
+    });
+    note.body_ydoc = v.snapshot.clone();
+    note.body_text = String::from_utf8_lossy(&v.snapshot).to_string();
+    note.updated = chrono::Utc::now();
+    note_repo.update(&note).map_err(|e| e.to_string())
+}
+
+// ── Import / export ───────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct ImportSummary {
+    pub notes: usize,
+    pub tags: usize,
+    pub attachments: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Import an `.enex` file, persisting notes/tags/links.
+#[tauri::command]
+pub fn import_enex_cmd(state: State<'_, AppState>, xml: String) -> Result<ImportSummary, String> {
+    use jotly_store::{NoteRepo, NoteTagRepo, TagRepo};
+    let result = jotly_import::import_enex(&xml).map_err(|e| e.to_string())?;
+    let conn = open_db(&state)?;
+    let note_repo = NoteRepo::new(&conn);
+    let tag_repo = TagRepo::new(&conn);
+    let nt_repo = NoteTagRepo::new(&conn);
+    for t in &result.tags {
+        tag_repo.insert(t).map_err(|e| e.to_string())?;
+    }
+    for n in &result.notes {
+        note_repo.insert(n).map_err(|e| e.to_string())?;
+    }
+    for nt in &result.note_tags {
+        nt_repo.add(nt.note_id, nt.tag_id).map_err(|e| e.to_string())?;
+    }
+    Ok(ImportSummary {
+        notes: result.notes.len(),
+        tags: result.tags.len(),
+        attachments: result.attachments.len(),
+        warnings: result.warnings,
+    })
+}
+
+/// Export a note to Markdown (returns the written path).
+#[tauri::command]
+pub fn export_note_markdown_cmd(
+    state: State<'_, AppState>,
+    note_id: String,
+    output_dir: String,
+) -> Result<String, String> {
+    use jotly_store::NoteRepo;
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let note = NoteRepo::new(&conn).get(uuid).map_err(|e| e.to_string())?
+        .ok_or_else(|| "note not found".to_string())?;
+    let opts = jotly_export::ExportOptions { include_attachments: true, embed_images: false, pdf_page_size: "A4".into() };
+    let dir = std::path::PathBuf::from(output_dir);
+    jotly_export::export_note_markdown(&note, &dir, &opts).map_err(|e| e.to_string())?;
+    Ok(dir.display().to_string())
+}
+
+/// Export the whole library to a JSON backup file.
+#[tauri::command]
+pub fn export_json_backup_cmd(state: State<'_, AppState>, output_path: String) -> Result<String, String> {
+    use jotly_store::{NoteRepo, NotebookRepo, TagRepo};
+    let conn = open_db(&state)?;
+    let notes = NoteRepo::new(&conn).list().map_err(|e| e.to_string())?;
+    let notebooks = NotebookRepo::new(&conn).list().map_err(|e| e.to_string())?;
+    let tags = TagRepo::new(&conn).list().map_err(|e| e.to_string())?;
+    let path = std::path::PathBuf::from(&output_path);
+    jotly_export::export_json_backup(&notes, &notebooks, &tags, &path).map_err(|e| e.to_string())?;
+    Ok(output_path)
+}
+
+// ── Backups ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct BackupDto {
+    pub path: String,
+    pub created_at: String,
+    pub size: u64,
+}
+
+fn backup_dir(state: &State<'_, AppState>) -> Result<std::path::PathBuf, String> {
+    let db = state.db_path().map_err(|e| e.to_string())?;
+    Ok(db.parent().map(|p| p.join("backups")).unwrap_or_else(|| std::path::PathBuf::from("backups")))
+}
+
+#[tauri::command]
+pub fn create_backup_cmd(state: State<'_, AppState>) -> Result<BackupDto, String> {
+    let conn = open_db(&state)?;
+    let dir = backup_dir(&state)?;
+    let b = jotly_store::create_backup(&conn, &dir).map_err(|e| e.to_string())?;
+    // Retention: keep 7 newest.
+    let _ = jotly_store::prune_backups(&dir, 7);
+    Ok(BackupDto { path: b.path.display().to_string(), created_at: b.created_at, size: b.size })
+}
+
+#[tauri::command]
+pub fn list_backups_cmd(state: State<'_, AppState>) -> Result<Vec<BackupDto>, String> {
+    let dir = backup_dir(&state)?;
+    let list = jotly_store::list_backups(&dir).map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(|b| BackupDto {
+        path: b.path.display().to_string(),
+        created_at: b.created_at,
+        size: b.size,
+    }).collect())
+}
+
+#[tauri::command]
+pub fn logical_db_hash(state: State<'_, AppState>) -> Result<String, String> {
+    let conn = open_db(&state)?;
+    jotly_store::logical_content_hash(&conn).map_err(|e| e.to_string())
+}
+
+// ── Security: session / per-note encryption ───────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct LockStatus {
+    pub locked: bool,
+    pub auto_lock_secs: u64,
+}
+
+/// Unlock the library with a passphrase. Derives the key (Argon2id) using a
+/// persisted per-library salt. Keys stay in memory only.
+#[tauri::command]
+pub fn unlock_library(state: State<'_, AppState>, passphrase: String) -> Result<LockStatus, String> {
+    use jotly_crypto::{derive_master_key, generate_salt};
+
+    // Persist a random salt next to the DB on first unlock.
+    let db = state.db_path().map_err(|e| e.to_string())?;
+    let salt_path = db.parent().map(|p| p.join("library.salt")).ok_or("no data dir")?;
+    let salt: Vec<u8> = if salt_path.exists() {
+        std::fs::read(&salt_path).map_err(|e| e.to_string())?
+    } else {
+        let s = generate_salt().to_vec();
+        std::fs::write(&salt_path, &s).map_err(|e| e.to_string())?;
+        s
+    };
+    let key = derive_master_key(&passphrase, &salt).map_err(|e| e.to_string())?;
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.session.unlocked = true;
+        inner.session.key = Some(key);
+        inner.session.salt = Some(salt);
+        inner.session.last_activity = Some(std::time::Instant::now());
+    }
+    Ok(LockStatus { locked: false, auto_lock_secs: state.inner.lock().unwrap().session.auto_lock_secs })
+}
+
+#[tauri::command]
+pub fn lock_library(state: State<'_, AppState>) -> Result<LockStatus, String> {
+    let mut inner = state.inner.lock().unwrap();
+    inner.session.unlocked = false;
+    inner.session.key = None; // zeroized on drop
+    Ok(LockStatus { locked: true, auto_lock_secs: inner.session.auto_lock_secs })
+}
+
+#[tauri::command]
+pub fn is_locked(state: State<'_, AppState>) -> LockStatus {
+    let locked = !state.is_unlocked();
+    let secs = state.inner.lock().unwrap().session.auto_lock_secs;
+    LockStatus { locked, auto_lock_secs: secs }
+}
+
+#[tauri::command]
+pub fn touch_activity(state: State<'_, AppState>) {
+    state.touch();
+}
+
+#[tauri::command]
+pub fn check_auto_lock(state: State<'_, AppState>) -> LockStatus {
+    let locked_just_now = state.auto_lock_if_idle();
+    let inner = state.inner.lock().unwrap();
+    LockStatus {
+        locked: locked_now_or(locked_just_now, inner.session.unlocked),
+        auto_lock_secs: inner.session.auto_lock_secs,
+    }
+}
+
+fn locked_now_or(just_locked: bool, unlocked: bool) -> bool {
+    just_locked || !unlocked
+}
+
+#[tauri::command]
+pub fn set_auto_lock(state: State<'_, AppState>, secs: u64) {
+    state.inner.lock().unwrap().session.auto_lock_secs = secs;
+}
+
+/// Encrypt a note's body with the session key. The plaintext body is removed
+/// from the row so it is not searchable or visible in the DB file.
+#[tauri::command]
+pub fn encrypt_note_cmd(state: State<'_, AppState>, note_id: String) -> Result<(), String> {
+    use jotly_crypto::{encrypt_note, payload_to_bytes};
+    use jotly_store::NoteRepo;
+
+    let key = state.session_key_bytes().ok_or_else(|| "library locked".to_string())?;
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let mut note = repo.get(uuid).map_err(|e| e.to_string())?.ok_or_else(|| "note not found".to_string())?;
+    if note.encrypted {
+        return Ok(()); // already encrypted
+    }
+    let payload = encrypt_note(&key, &note.body_text).map_err(|e| e.to_string())?;
+    let bytes = payload_to_bytes(&payload).map_err(|e| e.to_string())?;
+    note.body_ydoc = bytes;
+    note.body_text = String::new(); // no plaintext on disk
+    note.encrypted = true;
+    note.updated = chrono::Utc::now();
+    repo.update(&note).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Decrypt a note's body back to plaintext (requires an unlocked session).
+#[tauri::command]
+pub fn decrypt_note_cmd(state: State<'_, AppState>, note_id: String) -> Result<String, String> {
+    use jotly_crypto::{decrypt_note, payload_from_bytes};
+    use jotly_store::NoteRepo;
+
+    let key = state.session_key_bytes().ok_or_else(|| "library locked".to_string())?;
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let repo = NoteRepo::new(&conn);
+    let mut note = repo.get(uuid).map_err(|e| e.to_string())?.ok_or_else(|| "note not found".to_string())?;
+    if !note.encrypted {
+        return Ok(note.body_text);
+    }
+    let payload = payload_from_bytes(&note.body_ydoc).map_err(|e| e.to_string())?;
+    let plaintext = decrypt_note(&key, &payload).map_err(|e| e.to_string())?;
+    note.body_text = plaintext.clone();
+    note.body_ydoc = plaintext.as_bytes().to_vec();
+    note.encrypted = false;
+    note.updated = chrono::Utc::now();
+    repo.update(&note).map_err(|e| e.to_string())?;
+    Ok(plaintext)
+}
+
+// ── Sharing ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct ShareDto {
+    pub id: String,
+    pub token: String,
+    pub target_type: String,
+    pub target_id: String,
+    pub expires_at: Option<String>,
+    pub password_protected: bool,
+    pub revoked: bool,
+    pub created: String,
+}
+
+fn to_share_dto(s: jotly_core::Share) -> ShareDto {
+    ShareDto {
+        id: s.id.to_string(),
+        token: s.token,
+        target_type: match s.target_type {
+            jotly_core::ShareTarget::Note => "note",
+            jotly_core::ShareTarget::Notebook => "notebook",
+        }.to_string(),
+        target_id: s.target_id.to_string(),
+        expires_at: s.expires_at.map(|d| d.to_rfc3339()),
+        password_protected: s.password_hash.is_some(),
+        revoked: s.revoked,
+        created: s.created.to_rfc3339(),
+    }
+}
+
+#[tauri::command]
+pub fn create_share_cmd(
+    state: State<'_, AppState>,
+    target_type: String,
+    target_id: String,
+    password: Option<String>,
+    expires_in_secs: Option<i64>,
+) -> Result<ShareDto, String> {
+    use jotly_core::{Share, ShareTarget};
+    use jotly_store::ShareRepo;
+
+    let target = if target_type == "notebook" { ShareTarget::Notebook } else { ShareTarget::Note };
+    let password_hash = match password {
+        Some(p) if !p.is_empty() => Some(jotly_crypto::hash_password(&p).map_err(|e| e.to_string())?),
+        _ => None,
+    };
+    let expires_at = expires_in_secs.map(|s| chrono::Utc::now() + chrono::Duration::seconds(s));
+    let share = Share {
+        id: EntityId::now_v7(),
+        target_type: target,
+        target_id: parse_id(&target_id)?,
+        token: EntityId::now_v7().to_string().replace('-', ""),
+        password_hash,
+        expires_at,
+        revoked: false,
+        created: chrono::Utc::now(),
+    };
+    let conn = open_db(&state)?;
+    ShareRepo::new(&conn).insert(&share).map_err(|e| e.to_string())?;
+    Ok(to_share_dto(share))
+}
+
+#[tauri::command]
+pub fn list_shares_cmd(state: State<'_, AppState>, target_id: String) -> Result<Vec<ShareDto>, String> {
+    use jotly_store::ShareRepo;
+    let conn = open_db(&state)?;
+    let list = ShareRepo::new(&conn).list_for_target(parse_id(&target_id)?).map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(to_share_dto).collect())
+}
+
+#[tauri::command]
+pub fn revoke_share_cmd(state: State<'_, AppState>, share_id: String) -> Result<(), String> {
+    use jotly_store::ShareRepo;
+    let conn = open_db(&state)?;
+    ShareRepo::new(&conn).revoke(parse_id(&share_id)?).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct GrantDto {
+    pub id: String,
+    pub target_type: String,
+    pub target_id: String,
+    pub role: String,
+    pub created: String,
+}
+
+#[tauri::command]
+pub fn grant_access_cmd(
+    state: State<'_, AppState>,
+    target_type: String,
+    target_id: String,
+    grantee_id: Option<String>,
+    grantee_email: Option<String>,
+    role: String,
+) -> Result<GrantDto, String> {
+    use jotly_core::{ShareGrant, ShareRole, ShareTarget};
+    use jotly_store::ShareRepo;
+
+    let target = if target_type == "notebook" { ShareTarget::Notebook } else { ShareTarget::Note };
+    let grant = ShareGrant {
+        id: EntityId::now_v7(),
+        target_type: target,
+        target_id: parse_id(&target_id)?,
+        grantee_id: grantee_id.as_deref().and_then(|s| parse_id(s).ok()),
+        grantee_email,
+        role: ShareRole::parse(&role),
+        created: chrono::Utc::now(),
+        revoked: false,
+    };
+    let conn = open_db(&state)?;
+    ShareRepo::new(&conn).grant(&grant).map_err(|e| e.to_string())?;
+    Ok(GrantDto {
+        id: grant.id.to_string(),
+        target_type: target_type,
+        target_id: grant.target_id.to_string(),
+        role: grant.role.as_str().to_string(),
+        created: grant.created.to_rfc3339(),
+    })
+}
+
+#[tauri::command]
+pub fn shared_with_me_cmd(state: State<'_, AppState>, grantee_id: String) -> Result<Vec<GrantDto>, String> {
+    use jotly_store::ShareRepo;
+    let conn = open_db(&state)?;
+    let grants = ShareRepo::new(&conn).grants_for(parse_id(&grantee_id)?).map_err(|e| e.to_string())?;
+    Ok(grants.into_iter().map(|g| GrantDto {
+        id: g.id.to_string(),
+        target_type: match g.target_type {
+            jotly_core::ShareTarget::Note => "note",
+            jotly_core::ShareTarget::Notebook => "notebook",
+        }.to_string(),
+        target_id: g.target_id.to_string(),
+        role: g.role.as_str().to_string(),
+        created: g.created.to_rfc3339(),
+    }).collect())
+}
+
+// ── Comments ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct CommentDto {
+    pub id: String,
+    pub note_id: String,
+    pub parent_id: Option<String>,
+    pub author: String,
+    pub body: String,
+    pub range_start: Option<u32>,
+    pub range_end: Option<u32>,
+    pub resolved: bool,
+    pub created: String,
+}
+
+fn to_comment_dto(c: jotly_core::Comment) -> CommentDto {
+    CommentDto {
+        id: c.id.to_string(),
+        note_id: c.note_id.to_string(),
+        parent_id: c.parent_id.map(|i| i.to_string()),
+        author: c.author,
+        body: c.body,
+        range_start: c.range_start,
+        range_end: c.range_end,
+        resolved: c.resolved,
+        created: c.created.to_rfc3339(),
+    }
+}
+
+#[tauri::command]
+pub fn add_comment_cmd(
+    state: State<'_, AppState>,
+    note_id: String,
+    author: String,
+    body: String,
+    parent_id: Option<String>,
+    range_start: Option<u32>,
+    range_end: Option<u32>,
+) -> Result<CommentDto, String> {
+    use jotly_core::Comment;
+    use jotly_store::CommentRepo;
+    let now = chrono::Utc::now();
+    let c = Comment {
+        id: EntityId::now_v7(),
+        note_id: parse_id(&note_id)?,
+        parent_id: parent_id.as_deref().and_then(|s| parse_id(s).ok()),
+        author,
+        body,
+        range_start,
+        range_end,
+        resolved: false,
+        created: now,
+        updated: now,
+    };
+    let conn = open_db(&state)?;
+    CommentRepo::new(&conn).insert(&c).map_err(|e| e.to_string())?;
+    Ok(to_comment_dto(c))
+}
+
+#[tauri::command]
+pub fn list_comments_cmd(state: State<'_, AppState>, note_id: String) -> Result<Vec<CommentDto>, String> {
+    use jotly_store::CommentRepo;
+    let conn = open_db(&state)?;
+    let list = CommentRepo::new(&conn).list_for_note(parse_id(&note_id)?).map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(to_comment_dto).collect())
+}
+
+#[tauri::command]
+pub fn resolve_comment_cmd(state: State<'_, AppState>, comment_id: String, resolved: bool) -> Result<(), String> {
+    use jotly_store::CommentRepo;
+    let conn = open_db(&state)?;
+    CommentRepo::new(&conn).resolve(parse_id(&comment_id)?, resolved).map(|_| ()).map_err(|e| e.to_string())
+}
+
+// ── Presence ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct PresenceDto {
+    pub note_id: String,
+    pub client_id: u64,
+    pub user_name: String,
+    pub color: String,
+    pub cursor: u32,
+}
+
+#[tauri::command]
+pub fn set_presence_cmd(
+    state: State<'_, AppState>,
+    note_id: String,
+    client_id: u64,
+    user_name: String,
+    color: String,
+    cursor: u32,
+) -> Result<(), String> {
+    let note = parse_id(&note_id)?;
+    state.inner.lock().unwrap().presence.update(jotly_core::Presence {
+        note_id: note,
+        client_id,
+        user_name,
+        color,
+        cursor,
+        last_seen_ms: 0,
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_presence_cmd(state: State<'_, AppState>, note_id: String) -> Result<Vec<PresenceDto>, String> {
+    let note = parse_id(&note_id)?;
+    let snapshot = state.inner.lock().unwrap().presence.snapshot(note, std::time::Duration::from_secs(30));
+    Ok(snapshot.into_iter().map(|p| PresenceDto {
+        note_id: p.note_id.to_string(),
+        client_id: p.client_id,
+        user_name: p.user_name,
+        color: p.color,
+        cursor: p.cursor,
+    }).collect())
+}
+
+// ── Web clipper ───────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct ClipperInfoDto {
+    pub running: bool,
+    pub port: Option<u16>,
+    /// First 8 chars of the per-install token, shown once for pairing.
+    pub pairing_code: Option<String>,
+}
+
+#[tauri::command]
+pub fn clipper_info(state: State<'_, AppState>) -> ClipperInfoDto {
+    match state.clipper_info() {
+        Some((port, token)) => ClipperInfoDto {
+            running: true,
+            port: Some(port),
+            pairing_code: Some(token[..8.min(token.len())].to_string()),
+        },
+        None => ClipperInfoDto { running: false, port: None, pairing_code: None },
+    }
+}
+
+// ── AI assistant (optional, off by default) ───────────────────────────────
+
+#[tauri::command]
+pub fn ai_get_settings(state: State<'_, AppState>) -> jotly_ai::AiSettings {
+    state.ai_settings()
+}
+
+#[tauri::command]
+pub fn ai_set_settings(state: State<'_, AppState>, settings: jotly_ai::AiSettings) -> Result<(), String> {
+    state.set_ai_settings(settings)
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct AiPromptDto {
+    pub system: String,
+    pub user: String,
+    pub feature: String,
+    pub base_url: String,
+    pub model: String,
+}
+
+/// Build a prompt for a feature. Runs the guardrails (disabled, per-feature
+/// opt-in, encrypted notes, context budget) before anything leaves the device.
+#[tauri::command]
+pub fn ai_build_prompt(
+    state: State<'_, AppState>,
+    feature: String,
+    note_id: String,
+) -> Result<AiPromptDto, String> {
+    use jotly_ai::{build_prompt, AiFeature, NoteContext};
+    use jotly_store::NoteRepo;
+
+    let feat = match feature.as_str() {
+        "summarize" => AiFeature::Summarize,
+        "action_items" => AiFeature::ExtractActionItems,
+        "suggest_tags" => AiFeature::SuggestTags,
+        "ask_notes" => AiFeature::AskNotes,
+        _ => return Err(format!("unknown AI feature: {feature}")),
+    };
+    let settings = state.ai_settings();
+    let conn = open_db(&state)?;
+    let note = NoteRepo::new(&conn)
+        .get(parse_id(&note_id)?)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "note not found".to_string())?;
+    let ctx = NoteContext::from(&note);
+    let built = build_prompt(&settings, feat, &ctx).map_err(|e| e.to_string())?;
+    Ok(AiPromptDto {
+        system: built.system,
+        user: built.user,
+        feature: built.feature,
+        base_url: settings.base_url,
+        model: settings.model,
+    })
+}
+
+/// Parse a tag suggestion and attach the tags to the note.
+#[tauri::command]
+pub fn ai_apply_tags(state: State<'_, AppState>, note_id: String, response: String) -> Result<Vec<String>, String> {
+    use jotly_store::{NoteTagRepo, TagRepo};
+
+    let tags = jotly_ai::parse_tags(&response);
+    if tags.is_empty() {
+        return Ok(tags);
+    }
+    let uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let tag_repo = TagRepo::new(&conn);
+    let mut ids = Vec::new();
+    for name in &tags {
+        let existing = tag_repo.list().map_err(|e| e.to_string())?;
+        let id = match existing.iter().find(|t| t.name.eq_ignore_ascii_case(name)) {
+            Some(t) => t.id,
+            None => {
+                let id = EntityId::now_v7();
+                let now = chrono::Utc::now();
+                tag_repo.insert(&jotly_core::Tag {
+                    id,
+                    name: name.clone(),
+                    parent_id: None,
+                    color: None,
+                    created: now,
+                    updated: now,
+                    deleted_at: None,
+                }).map_err(|e| e.to_string())?;
+                id
+            }
+        };
+        ids.push(id);
+    }
+    NoteTagRepo::new(&conn).set_for_note(uuid, &ids).map_err(|e| e.to_string())?;
+    Ok(tags)
+}
+
+/// Parse action items and create tasks for the note.
+#[tauri::command]
+pub fn ai_apply_action_items(state: State<'_, AppState>, note_id: String, response: String) -> Result<Vec<String>, String> {
+    use jotly_store::TaskRepo;
+
+    let items = jotly_ai::parse_action_items(&response);
+    let note_uuid = parse_id(&note_id)?;
+    let conn = open_db(&state)?;
+    let repo = TaskRepo::new(&conn);
+    let now = chrono::Utc::now();
+    for (i, title) in items.iter().enumerate() {
+        let _ = i;
+        repo.insert(&jotly_core::Task {
+            id: EntityId::now_v7(),
+            note_id: Some(note_uuid),
+            title: title.clone(),
+            done: false,
+            due_at: None,
+            remind_at: None,
+            repeat_rule: None,
+            priority: jotly_core::TaskPriority::Normal,
+            assignee: None,
+            created: now,
+            updated: now,
+            deleted_at: None,
+        })
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(items)
+}

@@ -1,0 +1,19 @@
+[package]
+name = "jotly-bench"
+version = "0.1.0"
+edition = "2021"
+description = "Jotly performance bench harness"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+uuid = { version = "1.10", features = ["v7"] }
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jotly-store = { path = "../crates/jotly-store" }
+jotly-core = { path = "../crates/jotly-core" }
+jotly-sync = { path = "../crates/jotly-sync" }
+
+[[bin]]
+name = "jotly-bench"
+path = "src/main.rs"

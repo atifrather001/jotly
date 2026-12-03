@@ -1,0 +1,91 @@
+/* Generated from tokens.json — do not edit by hand */
+:root {
+  /* Color */
+  --color-bg: #0E121B;
+  --color-fg: #FAFAFA;
+  --color-surface: #121721;
+  --color-surface2: #1D2330;
+  --color-muted: #1D2330;
+  --color-fgMuted: #98A1B3;
+  --color-border: #222A39;
+  --color-input: #222A39;
+  --color-accent: #6E8137;
+  --color-accent2: #628D44;
+  --color-accentFg: #FFFFFF;
+  --color-ring: #6E8137;
+  --color-destructive: #D02F2F;
+  --color-accentText: #8DA446;
+  --color-accentStrong: #5C6B2E;
+  --color-destructiveStrong: #B91C1C;
+  --accent-text: #8DA446;
+  --accent-strong: #5C6B2E;
+  --destructive-strong: #B91C1C;
+
+  /* Effects */
+  --gradient-primary: linear-gradient(135deg, #6E8137, #628D44);
+  --gradient-surface: linear-gradient(180deg, #0E121B, #151C28);
+  --glow: 0 0 40px rgba(110,129,55,0.4);
+  --glass-bg: rgba(18,23,33,0.4);
+  --glass-border: rgba(255,255,255,0.1);
+  --glass-blur: 12px;
+  --accent-alpha-10: rgba(110, 129, 55, 0.1);
+  --accent-alpha-20: rgba(110, 129, 55, 0.2);
+  --accent-alpha-40: rgba(110, 129, 55, 0.4);
+
+  /* Typography */
+  --font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --fs-caption: 12px;
+  --fs-ui-small: 13px;
+  --fs-ui-default: 14px;
+  --fs-editor-body: 16px;
+  --fs-h3: 20px;
+  --fs-h2: 24px;
+  --fs-h1: 30px;
+  --lh-editor: 1.6;
+  --lh-ui: 1.4;
+  --heading-tracking: -0.01em;
+
+  /* Shape */
+  --radius: 12px;
+  --radius-input: 8px;
+  --radius-small: 6px;
+
+  /* Layout */
+  --sidebar-width: 240px;
+  --note-list-width: 320px;
+
+  /* Motion */
+  --motion-fast: 120ms ease-out;
+  --motion-normal: 180ms ease-out;
+}
+
+:root {
+  /* Semantic aliases */
+  --bg: var(--color-bg);
+  --fg: var(--color-fg);
+  --surface: var(--color-surface);
+  --surface-2: var(--color-surface2);
+  --muted: var(--color-muted);
+  --fg-muted: var(--color-fgMuted);
+  --border: var(--color-border);
+  --input: var(--color-input);
+  --accent: var(--color-accent);
+  --accent-2: var(--color-accent2);
+  --accent-fg: var(--color-accentFg);
+  --ring: var(--color-ring);
+  --destructive: var(--color-destructive);
+  --gradient-primary: var(--gradient-primary);
+  --gradient-surface: var(--gradient-surface);
+  --glow: var(--glow);
+}
+
+:root {
+  /* Editor highlight colors (25-35% alpha) */
+  --hl-olive: rgba(110, 129, 55, 0.3);
+  --hl-amber: rgba(217, 119, 6, 0.3);
+  --hl-rose: rgba(225, 29, 72, 0.3);
+  --hl-sky: rgba(14, 165, 233, 0.3);
+  --hl-violet: rgba(124, 58, 237, 0.3);
+  --hl-slate: rgba(100, 116, 139, 0.3);
+}

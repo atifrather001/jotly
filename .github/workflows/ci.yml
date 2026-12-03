@@ -1,0 +1,130 @@
+name: Jotly CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_HOME: ${{ github.workspace }}/jotly/.rustup
+  CARGO_HOME: ${{ github.workspace }}/jotly/.cargo
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          profile: minimal
+          override: true
+      - run: cargo fmt --check --workspace
+      - run: cargo clippy --workspace -- -D warnings
+      - run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          profile: minimal
+          override: true
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --deny warnings
+      - run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm audit --audit-level=high
+
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          profile: minimal
+          override: true
+      - run: cargo test --workspace
+
+  bench:
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          profile: minimal
+          override: true
+      - run: cargo run -p jotly-seed -- --output /tmp/jotly_bench.db --notes 10000 --attachments 2000
+      - run: cargo run -p jotly-bench -- --library /tmp/jotly_bench.db
+        env:
+          BUDGET_FAIL_ON_REGRESSION: "1"
+          REGRESSION_THRESHOLD: "0.10"
+
+  build-macos:
+    needs: [lint, test]
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          profile: minimal
+          override: true
+      - run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm build
+      - run: cargo tauri build
+        env:
+          TAURI_SIGNING_CERTIFICATE: ${{ secrets.TAURI_SIGNING_CERTIFICATE }}
+          TAURI_KEYCHAIN: ${{ secrets.TAURI_KEYCHAIN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jotly-macos
+          path: apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+
+  build-windows:
+    needs: [lint, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          profile: minimal
+          override: true
+      - run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm build
+      - run: cargo tauri build
+        env:
+          TAURI_CODESIGN_CERT: ${{ secrets.TAURI_CODESIGN_CERT }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jotly-windows
+          path: apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+
+  release:
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+      - run: cargo install cyclonedx-bom
+      - run: cargo generate-sbom --format cyclonedx --output sbom.json
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            *.dmg
+            *.msi
+            *.exe
+          generate_release_notes: true
