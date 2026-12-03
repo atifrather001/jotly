@@ -182,7 +182,7 @@ function useApp() {
 
   async function createNote(title: string, body: string, notebook_id?: string) {
     try {
-      const note: Note = await invoke('create_note', { title, body, notebook_id });
+      const note: Note = await invoke('create_note', { title, body, notebookId: notebook_id });
       setNotes((prev) => [note, ...prev]);
       setSelectedNoteId(note.id);
       return note;
@@ -194,7 +194,7 @@ function useApp() {
 
   async function updateNote(id: string, title: string, body: string, notebook_id?: string, pinned?: boolean) {
     try {
-      const note: Note = await invoke('update_note', { id, title, body, notebook_id, pinned });
+      const note: Note = await invoke('update_note', { id, title, body, notebookId: notebook_id, pinned });
       setNotes((prev) => prev.map((n) => (n.id === id ? note : n)));
       if (selectedNoteId() === id) {
         // selected note signal updates automatically via store
@@ -232,7 +232,7 @@ function useApp() {
 
   async function moveNote(id: string, notebook_id?: string) {
     try {
-      const note: Note = await invoke('move_note', { id, notebook_id });
+      const note: Note = await invoke('move_note', { id, notebookId: notebook_id });
       setNotes((prev) => prev.map((n) => (n.id === id ? note : n)));
       return note;
     } catch (e) {
@@ -243,7 +243,7 @@ function useApp() {
 
   async function setNoteTags(note_id: string, tag_ids: string[]) {
     try {
-      await invoke('set_note_tags', { note_id, tag_ids });
+      await invoke('set_note_tags', { noteId: note_id, tagIds: tag_ids });
     } catch (e) {
       console.error('setNoteTags', e);
       throw e;
@@ -541,7 +541,7 @@ function useApp() {
     try {
       const note: Note | null = await invoke('get_note', { id });
       if (!note) return;
-      await invoke('update_note', { id, title: note.title, body: note.body_text, notebook_id: note.notebook_id, pinned });
+      await invoke('update_note', { id, title: note.title, body: note.body_text, notebookId: note.notebook_id, pinned });
       setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, pinned } : n)));
     } catch (e) {
       console.error('setPinned', e);
