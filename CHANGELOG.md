@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.15.0] — 2026-12-04 — Templates, find in note and multi-select
+
+### Added
+- New note from template: template picker (button next to New note,
+  Ctrl+Shift+N, command palette) with built-in and your own templates,
+  preview, search and delete for your templates.
+- Find in note (Ctrl+F): highlights every match, "N of M" count, next and
+  previous, case-sensitive option, Replace and Replace all.
+- Select several notes (Ctrl/⌘-click, Shift-click, Ctrl+A) to move them to a
+  notebook, tag them, star them or move them to the trash together, with one
+  Undo.
+- Quick delete from the note list: hover trash icon, right-click menu and the
+  Delete key, with Undo.
+
+### Fixed
+- "Save as template" keeps the note's formatting (headings, lists, tables)
+  and the `{{title}}` placeholder.
+
+### Removed
+- Quick capture item in the tray menu (feature dropped). The web clipper
+  extension is no longer planned.
+
 ## [0.14.0] — 2026-12-04 — Hashtags, Markdown and cloud-folder backup
 
 ### Added

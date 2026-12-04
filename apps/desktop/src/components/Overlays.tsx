@@ -94,6 +94,9 @@ export function ToastHost(props: { app: App }) {
         {(t) => (
           <div class={`toast ${t.kind}`}>
             <span class="flex-1">{t.text}</span>
+            <Show when={t.action}>
+              <button class="toast-action" onClick={() => { props.app.dismissToast(t.id); t.action!.run(); }}>{t.action!.label}</button>
+            </Show>
             <button class="icon-btn" style={{ width: '20px', height: '20px' }} aria-label="Dismiss" onClick={() => props.app.dismissToast(t.id)}>
               <IconX size={14} />
             </button>

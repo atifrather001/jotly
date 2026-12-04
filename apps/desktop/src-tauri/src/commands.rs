@@ -1349,16 +1349,22 @@ pub fn save_note_as_template(
     let conn = open_db(&state)?;
     let note = NoteRepo::new(&conn).get(uuid).map_err(|e| e.to_string())?
         .ok_or_else(|| "note not found".to_string())?;
+    if note.encrypted {
+        return Err("Decrypt the note before saving it as a template".into());
+    }
+    // Keep formatting: templates are stored as Markdown.
+    let html = String::from_utf8_lossy(&note.body_ydoc).to_string();
+    let body_md = if html.trim().is_empty() { note.body_text.clone() } else { jotly_export::html_to_markdown(&html) };
     let mut vars = Vec::new();
     for v in ["date", "time", "title", "cursor"] {
-        if note.body_text.contains(&format!("{{{{{}}}}}", v)) { vars.push(v.to_string()); }
+        if body_md.contains(&format!("{{{{{}}}}}", v)) { vars.push(v.to_string()); }
     }
-    let _ = extract_wikilinks(&note.body_text);
+    let _ = extract_wikilinks(&body_md);
     let now = Utc::now();
     let t = Template {
         id: EntityId::now_v7(),
         name,
-        body: format!("# {{title}}\n\n{}", note.body_text),
+        body: format!("# {{{{title}}}}\n\n{}", body_md),
         variables: vars,
         builtin: false,
         created: now,
@@ -1366,6 +1372,20 @@ pub fn save_note_as_template(
     };
     TemplateRepo::new(&conn).insert(&t).map_err(|e| e.to_string())?;
     Ok(to_template_dto(t))
+}
+
+/// Delete a template you saved. Built-in templates can't be deleted.
+#[tauri::command]
+pub fn delete_template(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    use jotly_store::TemplateRepo;
+    let uuid = parse_id(&id)?;
+    let conn = open_db(&state)?;
+    let repo = TemplateRepo::new(&conn);
+    let t = repo.list().map_err(|e| e.to_string())?.into_iter().find(|t| t.id == uuid).ok_or("Template not found")?;
+    if t.builtin {
+        return Err("Built-in templates can't be deleted".into());
+    }
+    repo.delete(uuid).map_err(|e| e.to_string())
 }
 
 /// Render a template body with variables substituted.

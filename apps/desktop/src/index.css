@@ -325,7 +325,9 @@ kbd {
 .icon-btn:hover { background: var(--muted); color: var(--fg); }
 .icon-btn.active { color: var(--accent-text); background: var(--accent-alpha-10); }
 .icon-btn:disabled { opacity: .4; cursor: default; }
-.new-note-btn { width: 100%; height: 38px; border-radius: 19px; font-size: 14px; }
+.new-note-row { display: flex; gap: 6px; }
+.new-note-btn { flex: 1; min-width: 0; height: 38px; border-radius: 19px; font-size: 14px; }
+.new-note-tpl { width: 38px; height: 38px; padding: 0; border-radius: 19px; justify-content: center; flex: none; }
 
 /* Note list */
 .note-list { flex-shrink: 0; min-width: 0; }
@@ -492,3 +494,41 @@ kbd {
 .about-footer { margin-top: 18px; color: var(--fg-muted); font-size: var(--fs-caption, 12px); line-height: 1.8; }
 .about-footer a { color: var(--accent-text); }
 .about-licenses { text-align: left; white-space: pre-wrap; font-size: 12px; max-height: 60vh; overflow: auto; background: var(--bg); padding: 12px; border-radius: 8px; border: 1px solid var(--border); }
+
+/* Note list row: hover trash button */
+.note-row { position: relative; }
+.note-row-trash {
+  position: absolute; top: 8px; right: 8px; opacity: 0; transition: opacity .12s;
+  background: var(--surface); color: var(--fg-muted);
+}
+.note-row:hover .note-row-trash, .note-row:focus-within .note-row-trash { opacity: 1; }
+.note-row-trash:hover { color: var(--destructive); }
+.note-row .note-card .title { padding-right: 26px; }
+.toast-action { color: var(--accent-text); font-weight: 600; background: none; border: 0; cursor: pointer; padding: 0 4px; font: inherit; }
+.toast-action:hover { text-decoration: underline; }
+
+/* Template picker */
+.tpl { width: min(860px, 94vw); height: min(560px, 86vh); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,.5); overflow: hidden; }
+.tpl-body { flex: 1; display: flex; min-height: 0; }
+.tpl-side { width: 240px; border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.tpl-list { flex: 1; overflow: auto; padding: 0 6px 10px; }
+.tpl-group { font-size: var(--fs-caption, 12px); text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); padding: 10px 8px 4px; }
+.tpl-item { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: var(--radius-small); font-size: var(--fs-ui-default); background: none; border: 0; color: inherit; cursor: pointer; }
+.tpl-item:hover { background: var(--surface-2); }
+.tpl-item.active { background: var(--accent-alpha-10); color: var(--accent-text); }
+.tpl-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.tpl-preview { flex: 1; overflow: auto; padding: 20px 28px; }
+.tpl-actions { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--border); }
+
+/* Find in note */
+.ProseMirror .find-match { background: rgba(255, 200, 0, .28); border-radius: 2px; }
+.ProseMirror .find-current { background: rgba(255, 170, 0, .75); color: #111; }
+.find-bar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
+.find-bar .input { height: 28px; }
+.find-count { font-size: var(--fs-caption, 12px); color: var(--fg-muted); min-width: 64px; text-align: center; }
+
+/* Multi-select in the note list */
+.note-card.picked { background: var(--accent-alpha-20); box-shadow: inset 3px 0 0 var(--accent-text); }
+.bulk-bar { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.bulk-count { font-size: var(--fs-caption, 12px); font-weight: 600; margin-right: 6px; }
+.bulk-menu { position: absolute; top: 100%; left: 0; z-index: 50; min-width: 180px; max-height: 280px; overflow-y: auto; }

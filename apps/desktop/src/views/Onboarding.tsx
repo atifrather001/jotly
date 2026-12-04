@@ -113,6 +113,11 @@ export const SHORTCUTS: [string, string][] = [
   ['⌘F / Ctrl+F', 'Find in note'],
   ['?', 'Keyboard shortcuts'],
   ['Esc', 'Close dialog'],
-  ['⌥⌘J / Ctrl+Alt+J', 'Quick capture'],
+  ['⇧⌘N / Ctrl+Shift+N', 'New note from template'],
+  ['Enter / Shift+Enter', 'Next / previous match (in Find)'],
+  ['⌘-click / Ctrl-click', 'Select several notes'],
+  ['Shift-click', 'Select a range of notes'],
+  ['⌘A / Ctrl+A (in note list)', 'Select all notes'],
+  ['Delete (in note list)', 'Move selected notes to trash'],
   ['⌘1…9 / Ctrl+1…9', 'Switch notebook'],
 ];

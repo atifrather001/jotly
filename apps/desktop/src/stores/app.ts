@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { call as invoke, errorMessage, isTauri } from '../lib/api';
 import { markdownToHtml, parseMarkdownFile } from '../lib/markdown';
+import { htmlToText } from '../lib/html';
 
 export type View = 'home' | 'notes' | 'tasks' | 'search' | 'trash' | 'settings';
 
@@ -154,6 +155,7 @@ export interface Toast {
   id: number;
   kind: 'info' | 'success' | 'error';
   text: string;
+  action?: { label: string; run: () => void };
 }
 
 export interface AppInfo {
@@ -228,10 +230,10 @@ function useApp() {
 
   // ── UI helpers: toasts + in-app dialogs (window.prompt/confirm do not work in Tauri) ──
   let toastSeq = 0;
-  function toast(text: string, kind: Toast['kind'] = 'info') {
+  function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) {
     const id = ++toastSeq;
-    setToasts((t) => [...t, { id, kind, text }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 3500);
+    setToasts((t) => [...t, { id, kind, text, action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : action ? 6000 : 3500);
   }
   function dismissToast(id: number) {
     setToasts((t) => t.filter((x) => x.id !== id));
@@ -549,10 +551,40 @@ function useApp() {
         const list = visibleNotes();
         setSelectedNoteId(list[Math.min(idx, list.length - 1)]?.id ?? null);
       }
-      toast('Moved to trash', 'success');
+      toast('Moved to trash', 'success', {
+        label: 'Undo',
+        run: () => void restoreNote(id).then(() => setSelectedNoteId(id)).catch(() => {}),
+      });
     } catch (e) {
       fail('Could not delete note', e);
       throw e;
+    }
+  }
+
+  /** Move several notes to the trash at once, with one Undo. */
+  async function trashNotes(ids: string[]) {
+    const done: string[] = [];
+    for (const id of ids) {
+      try {
+        await invoke('soft_delete_note', { id });
+        done.push(id);
+      } catch (e) {
+        fail('Could not delete note', e);
+      }
+    }
+    const gone = new Set(done);
+    setNotes((prev) => prev.filter((n) => !gone.has(n.id)));
+    if (selectedNoteId() && gone.has(selectedNoteId()!)) setSelectedNoteId(visibleNotes()[0]?.id ?? null);
+    if (done.length) {
+      toast(`Moved ${done.length} note${done.length === 1 ? '' : 's'} to trash`, 'success', {
+        label: 'Undo',
+        run: () => void (async () => {
+          for (const id of done) await invoke('restore_note', { id }).catch(() => {});
+          await loadNotes();
+          setTrashed((prev) => prev.filter((n) => !gone.has(n.id)));
+          toast('Notes restored', 'success');
+        })(),
+      });
     }
   }
 
@@ -657,14 +689,14 @@ function useApp() {
     }
   }
 
-  async function setPinned(id: string, pinned: boolean) {
+  async function setPinned(id: string, pinned: boolean, quiet = false) {
     const n = notes.find((x) => x.id === id);
     if (!n) return;
     try {
       // pinned-only update: body_html omitted → backend keeps rich body untouched
       const c = await getNoteContent(id);
       await updateNote(id, n.title, n.body_text, n.notebook_id, pinned, c.html || undefined);
-      toast(pinned ? 'Added to shortcuts' : 'Removed from shortcuts', 'success');
+      if (!quiet) toast(pinned ? 'Added to shortcuts' : 'Removed from shortcuts', 'success');
     } catch (e) {
       fail('Could not update shortcut', e);
       throw e;
@@ -813,7 +845,17 @@ function useApp() {
     const title = titleMatch ? titleMatch[1].trim() : template.name;
     const bodyMd = rendered.replace(/^#\s+.+\n+/, '');
     const html = markdownToHtml(bodyMd);
-    return await createNote(title, bodyMd, undefined, html);
+    return await createNote(title, htmlToText(html), undefined, html);
+  }
+
+  async function deleteTemplate(id: string) {
+    await invoke('delete_template', { id });
+    setTemplates((prev) => prev.filter((t) => t.id !== id));
+  }
+  const [templatePickerOpen, setTemplatePickerOpen] = createSignal(false);
+  function openTemplatePicker() {
+    void loadTemplates();
+    setTemplatePickerOpen(true);
   }
 
   async function saveNoteAsTemplate(noteId: string, name: string) {
@@ -1175,6 +1217,10 @@ function useApp() {
     loadTemplates,
     createNoteFromTemplate,
     saveNoteAsTemplate,
+    deleteTemplate,
+    templatePickerOpen,
+    setTemplatePickerOpen,
+    openTemplatePicker,
     syncNoteLinks,
     getBacklinks,
     listNoteVersions,
@@ -1201,6 +1247,7 @@ function useApp() {
     ensureUnlocked,
     consumeFocusTitle,
     importMarkdownFiles,
+    trashNotes,
     aboutOpen,
     openAbout,
     closeAbout,

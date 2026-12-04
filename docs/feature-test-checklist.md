@@ -139,13 +139,37 @@ errors or local-only behaviour.
 - [ ] 15.3 Ctrl+, opens Settings.
 - [ ] 15.4 Tray icon menu: New note and New task bring the window forward; Quit Jotly closes the app.
 
-## Known gaps (not built yet)
+## 16. New in 0.15
 
-These are listed in the docs but don't work in this build yet, so you don't
-need to report them:
+Quick delete
+- [ ] 16.1 Hover a note in the list: a trash icon appears on the right; clicking it moves the note to trash.
+- [ ] 16.2 Right-click a note: Add to Shortcuts, Duplicate, Move to trash.
+- [ ] 16.3 Click a note in the list and press Delete: it goes to the trash.
+- [ ] 16.4 After deleting, the "Moved to trash" message has an Undo button (about 6 seconds) that brings the note back.
 
-- Creating a new note from a template. "Save as template" stores one, but there's no "New from template" button yet.
-- The Quick capture window and its Ctrl+Alt+J shortcut. The tray item does nothing yet.
-- Ctrl+F (find inside the current note). Use Ctrl+K or the Find in notes box instead.
-- Selecting several notes at once to move or delete them together.
-- Web clipper browser extension (the code exists in apps/clipper but isn't packaged for the store).
+Templates
+- [ ] 16.5 The small button next to New note opens the template picker (also Ctrl+Shift+N and "New note from template" in Ctrl+K).
+- [ ] 16.6 Pick a built-in template (Meeting notes, Daily journal, ...) → Use template creates a note with that content.
+- [ ] 16.7 In a note, ••• → Save as template; it appears under "Your templates" with its formatting kept.
+- [ ] 16.8 Delete one of your templates from the picker. Built-in templates can't be deleted.
+- [ ] 16.9 Encrypted notes can't be saved as templates (a clear message appears).
+
+Find in note (Ctrl+F)
+- [ ] 16.10 With a note open, Ctrl+F opens a find bar above the note; matches are highlighted and the count shows "2 of 5".
+- [ ] 16.11 Enter goes to the next match, Shift+Enter to the previous one; the note scrolls to it.
+- [ ] 16.12 The Aa box makes the search case-sensitive.
+- [ ] 16.13 Replace changes the current match; Replace all changes every match (Ctrl+Z undoes it).
+- [ ] 16.14 Esc or × closes the bar and removes the highlights.
+
+Select several notes
+- [ ] 16.15 Ctrl-click (⌘-click on Mac) notes to pick several; Shift-click picks a range; Shift+Up/Down extends it.
+- [ ] 16.16 Ctrl+A in the note list picks every note in the list.
+- [ ] 16.17 A bar shows "N selected" with Move to notebook, Add tag (or New tag…), Shortcuts, Move to trash and Clear.
+- [ ] 16.18 Move to trash removes them all; Undo brings them all back.
+- [ ] 16.19 Delete key, the hover trash icon and right-click → Move N notes to trash all act on the whole selection.
+- [ ] 16.20 A plain click, Esc, or switching notebook/tag clears the selection.
+
+## Dropped
+
+- Quick capture window: dropped (use Snagit or a new note instead). The tray menu no longer shows it.
+- Web clipper browser extension: dropped. The old code is still in apps/clipper but isn't part of the app.

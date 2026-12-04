@@ -1,4 +1,5 @@
 import { AboutDialog } from './components/About';
+import { TemplatePicker } from './components/TemplatePicker';
 import { Show, Switch, Match, createSignal, onMount, onCleanup } from 'solid-js';
 
 // Views
@@ -42,6 +43,11 @@ export function App() {
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         app.createNote('', '');
+        return;
+      }
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        app.openTemplatePicker();
         return;
       }
       if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
@@ -110,6 +116,7 @@ export function App() {
         </Show>
       </Show>
       <AboutDialog app={app} />
+      <TemplatePicker app={app} />
       <DialogHost app={app} />
       <ToastHost app={app} />
     </>

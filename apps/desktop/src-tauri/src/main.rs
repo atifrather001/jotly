@@ -53,9 +53,8 @@ fn main() {
             // System tray / menu-bar agent.
             let new_note = MenuItem::with_id(app, "new_note", "New note", true, None::<&str>)?;
             let new_task = MenuItem::with_id(app, "new_task", "New task", true, None::<&str>)?;
-            let capture = MenuItem::with_id(app, "capture", "Quick capture", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Jotly", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&new_note, &new_task, &capture, &quit])?;
+            let menu = Menu::with_items(app, &[&new_note, &new_task, &quit])?;
 
             let _tray = TrayIconBuilder::with_id("jotly-tray")
                 .icon(app.default_window_icon().unwrap().clone())
@@ -64,12 +63,6 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => app.exit(0),
-                    "capture" => {
-                        if let Some(win) = app.get_webview_window("capture") {
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
-                    }
                     _ => {
                         // Show the main window for other actions.
                         if let Some(win) = app.get_webview_window("main") {
@@ -142,6 +135,7 @@ fn main() {
             commands::list_templates,
             commands::save_note_as_template,
             commands::render_template,
+            commands::delete_template,
             // links
             commands::sync_note_links,
             // version history

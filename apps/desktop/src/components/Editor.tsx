@@ -16,7 +16,7 @@ import { TableKit } from '@tiptap/extension-table';
 import {
   IconAlignCenter, IconAlignLeft, IconBold, IconCode, IconHighlight, IconHr, IconImage, IconItalic,
   IconLink, IconList, IconListOrdered, IconQuote, IconRedo, IconStrike, IconTable, IconTasks,
-  IconUnderline, IconUndo,
+  IconUnderline, IconUndo, IconX,
 } from './Icons';
 
 export interface EditorProps {
@@ -74,6 +74,57 @@ const Hashtags = Extension.create({
   },
 });
 
+// ── Find in note ──
+export interface FindState { query: string; caseSensitive: boolean; current: number }
+export const findKey = new PluginKey<{ state: FindState; matches: { from: number; to: number }[]; decos: DecorationSet }>('find');
+
+/** All matches of `query` in the document's text, in order. */
+export function findMatches(doc: PMNode, query: string, caseSensitive: boolean) {
+  const out: { from: number; to: number }[] = [];
+  if (!query) return out;
+  const needle = caseSensitive ? query : query.toLowerCase();
+  doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return;
+    const hay = caseSensitive ? node.text : node.text.toLowerCase();
+    let i = hay.indexOf(needle);
+    while (i !== -1) {
+      out.push({ from: pos + i, to: pos + i + needle.length });
+      i = hay.indexOf(needle, i + needle.length);
+    }
+  });
+  return out;
+}
+
+function findDecos(doc: PMNode, st: FindState) {
+  const matches = findMatches(doc, st.query, st.caseSensitive);
+  const cur = matches.length ? ((st.current % matches.length) + matches.length) % matches.length : -1;
+  const decos = DecorationSet.create(
+    doc,
+    matches.map((m, i) => Decoration.inline(m.from, m.to, { class: i === cur ? 'find-match find-current' : 'find-match' })),
+  );
+  return { state: { ...st, current: Math.max(cur, 0) }, matches, decos };
+}
+
+const FindInNote = Extension.create({
+  name: 'findInNote',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: findKey,
+        state: {
+          init: (_c, state) => findDecos(state.doc, { query: '', caseSensitive: false, current: 0 }),
+          apply: (tr, old) => {
+            const next = tr.getMeta(findKey) as FindState | undefined;
+            if (next) return findDecos(tr.doc, next);
+            return tr.docChanged ? findDecos(tr.doc, old.state) : old;
+          },
+        },
+        props: { decorations: (state) => findKey.getState(state)?.decos },
+      }),
+    ];
+  },
+});
+
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 /** Plain text for search/snippets; task items get [ ]/[x] markers. */
@@ -100,6 +151,81 @@ export function RichEditor(props: EditorProps) {
   // bump on every transaction so toolbar active states re-evaluate
   const [tick, setTick] = createSignal(0);
 
+  // ── Find (Ctrl+F) ──
+  const [findOpen, setFindOpen] = createSignal(false);
+  const [findQ, setFindQ] = createSignal('');
+  const [replaceQ, setReplaceQ] = createSignal('');
+  const [matchCase, setMatchCase] = createSignal(false);
+  const [findCur, setFindCur] = createSignal(0);
+  let findInput: HTMLInputElement | undefined;
+  const findInfo = () => {
+    tick();
+    const ed = editor();
+    const st = ed ? findKey.getState(ed.state) : undefined;
+    return { count: st?.matches.length ?? 0, current: st?.state.current ?? 0, matches: st?.matches ?? [] };
+  };
+  function applyFind(current = findCur(), scroll = true) {
+    const ed = editor();
+    if (!ed || ed.isDestroyed) return;
+    ed.view.dispatch(ed.state.tr.setMeta(findKey, { query: findOpen() ? findQ() : '', caseSensitive: matchCase(), current }));
+    const info = findInfo();
+    setFindCur(info.current);
+    if (scroll && info.count) {
+      requestAnimationFrame(() => host?.querySelector('.find-current')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    }
+  }
+  function openFind() {
+    const ed = editor();
+    const sel = ed && !ed.state.selection.empty ? ed.state.doc.textBetween(ed.state.selection.from, ed.state.selection.to, ' ') : '';
+    if (sel && sel.length < 100 && !sel.includes('\n')) setFindQ(sel);
+    setFindOpen(true);
+    applyFind(0);
+    setTimeout(() => { findInput?.focus(); findInput?.select(); });
+  }
+  function closeFind() {
+    setFindOpen(false);
+    applyFind(0, false);
+    editor()?.commands.focus();
+  }
+  const step = (d: number) => applyFind(findCur() + d);
+  function replaceOne() {
+    const ed = editor();
+    const m = findInfo().matches[findCur()];
+    if (!ed || !m || props.editable === false) return;
+    const tr = ed.state.tr;
+    if (replaceQ()) tr.insertText(replaceQ(), m.from, m.to);
+    else tr.delete(m.from, m.to);
+    ed.view.dispatch(tr);
+    applyFind(findCur());
+  }
+  function replaceAll() {
+    const ed = editor();
+    const ms = findInfo().matches;
+    if (!ed || !ms.length || props.editable === false) return;
+    const tr = ed.state.tr;
+    for (const m of [...ms].reverse()) {
+      if (replaceQ()) tr.insertText(replaceQ(), m.from, m.to);
+      else tr.delete(m.from, m.to);
+    }
+    ed.view.dispatch(tr);
+    applyFind(0, false);
+  }
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        // Only when this editor is on screen (not behind a dialog).
+        if (!host?.isConnected || document.querySelector('.dialog-overlay')) return;
+        e.preventDefault();
+        openFind();
+      } else if (findOpen() && e.key === 'F3') {
+        e.preventDefault();
+        step(e.shiftKey ? -1 : 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  });
+
   onMount(() => {
     const ed = new TiptapEditor({
       element: host!,
@@ -119,6 +245,7 @@ export function RichEditor(props: EditorProps) {
         Placeholder.configure({ placeholder: props.placeholder ?? 'Start writing…' }),
         TableKit.configure({ table: { resizable: false } }),
         Hashtags,
+        FindInNote,
       ],
       editorProps: {
         attributes: { class: 'ProseMirror', spellcheck: 'true', 'aria-label': 'Note body', role: 'textbox', 'aria-multiline': 'true' },
@@ -272,6 +399,49 @@ export function RichEditor(props: EditorProps) {
           <Btn label="Insert image" onClick={() => fileInput?.click()}><IconImage /></Btn>
           <Btn label="Divider" onClick={() => chain().setHorizontalRule().run()}><IconHr /></Btn>
           <input ref={fileInput} type="file" accept="image/*" style={{ display: 'none' }} onChange={pickImage} />
+        </div>
+      </Show>
+      <Show when={findOpen()}>
+        <div class="find-bar" role="search" aria-label="Find in note">
+          <input
+            ref={findInput}
+            class="input input-sm"
+            style={{ width: '200px' }}
+            placeholder="Find in note"
+            aria-label="Find in note"
+            value={findQ()}
+            onInput={(e) => { setFindQ(e.currentTarget.value); applyFind(0); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+              else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+            }}
+          />
+          <span class="find-count" aria-live="polite">
+            {findQ() ? (findInfo().count ? `${findCur() + 1} of ${findInfo().count}` : 'No matches') : ''}
+          </span>
+          <button type="button" class="btn btn-sm btn-ghost" title="Previous (Shift+Enter)" disabled={!findInfo().count} onClick={() => step(-1)}>↑</button>
+          <button type="button" class="btn btn-sm btn-ghost" title="Next (Enter)" disabled={!findInfo().count} onClick={() => step(1)}>↓</button>
+          <label class="flex items-center gap-1 text-caption" title="Match case">
+            <input type="checkbox" checked={matchCase()} onChange={(e) => { setMatchCase(e.currentTarget.checked); applyFind(0); }} /> Aa
+          </label>
+          <Show when={props.editable !== false}>
+            <input
+              class="input input-sm"
+              style={{ width: '160px' }}
+              placeholder="Replace with"
+              aria-label="Replace with"
+              value={replaceQ()}
+              onInput={(e) => setReplaceQ(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); replaceOne(); }
+                else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+              }}
+            />
+            <button type="button" class="btn btn-sm btn-ghost" disabled={!findInfo().count} onClick={replaceOne}>Replace</button>
+            <button type="button" class="btn btn-sm btn-ghost" disabled={!findInfo().count} onClick={replaceAll}>Replace all</button>
+          </Show>
+          <span style={{ flex: '1' }} />
+          <button type="button" class="icon-btn" aria-label="Close find" onClick={closeFind}><IconX /></button>
         </div>
       </Show>
       <div class="editor-scroll">

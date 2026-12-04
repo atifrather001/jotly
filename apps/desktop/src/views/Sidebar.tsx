@@ -49,9 +49,12 @@ export function Sidebar(props: { app: App }) {
           </Show>
         </button>
       </div>
-      <div style={{ padding: '0 12px 8px' }}>
+      <div class="new-note-row" style={{ padding: '0 12px 8px' }}>
         <button class="btn btn-primary new-note-btn" onClick={() => app.createNote('', '')}>
           <IconPlus /> New note
+        </button>
+        <button class="btn btn-primary new-note-tpl" title="New from template (Ctrl+Shift+N)" aria-label="New note from template" onClick={() => app.openTemplatePicker()}>
+          <IconNote size={16} />
         </button>
       </div>
 
