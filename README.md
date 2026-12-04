@@ -40,6 +40,7 @@ for the requirement-by-requirement status and known limitations, and
 | Attachments, PDF text, OCR, audio, sketches | done |
 | Tasks, RRULE recurrences, reminders, 20 templates | done |
 | Import (.enex/Markdown/HTML/media), export (MD/JSON/ENEX/HTML/PDF), backups | done |
+| #hashtag tags, Markdown paste/import, backup to OneDrive/iCloud/Google Drive/Dropbox folder | done |
 | Security: XChaCha20-Poly1305, Argon2id, lock, auto-lock, sanitizer | done |
 | Sync: Yjs CRDT, HLC, axum server, Postgres/S3 compose, offline queue | done |
 | Sharing: public links, roles, presence, comments | done |
@@ -50,7 +51,7 @@ for the requirement-by-requirement status and known limitations, and
 ### Verify
 
 ```bash
-cargo test --workspace                  # 113 tests
+cargo test --workspace                  # 115 tests
 node --test packages/ui-tokens/test     # 26 WCAG AA contrast tests
 node --test apps/clipper/test           # 28 extractor + queue tests
 cargo run -p jotly-bench --release      # section-2 budgets

@@ -1,5 +1,9 @@
 import { createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js';
-import { Editor as TiptapEditor } from '@tiptap/core';
+import { Editor as TiptapEditor, Extension } from '@tiptap/core';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { HASHTAG_RE, looksLikeMarkdown, markdownToHtml } from '../lib/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { TaskList } from '@tiptap/extension-task-list';
 import { TaskItem } from '@tiptap/extension-task-item';
@@ -21,6 +25,7 @@ export interface EditorProps {
   placeholder?: string;
   onChange: (html: string, text: string) => void;
   onReady?: (editor: TiptapEditor) => void;
+  onBlur?: () => void;
   requestLink?: (current: string) => Promise<string | null>;
   onError?: (msg: string) => void;
   header?: JSX.Element;
@@ -32,6 +37,37 @@ function normalizeHtml(html: string): string {
   if (!html || !html.includes('taskList')) return html;
   return html.replace(/<li(?![^>]*data-type=)([^>]*\bdata-checked=)/g, '<li data-type="taskItem"$1');
 }
+
+/** Highlights #hashtags in the text (they become tags when the note is saved). */
+function hashtagDecorations(doc: PMNode): DecorationSet {
+  const decos: Decoration[] = [];
+  doc.descendants((node, pos, parent) => {
+    if (!node.isText || !node.text) return;
+    if (parent?.type.name === 'codeBlock' || node.marks.some((m) => m.type.name === 'code' || m.type.name === 'link')) return;
+    for (const m of node.text.matchAll(HASHTAG_RE)) {
+      if (!/\p{L}/u.test(m[2])) continue;
+      const from = pos + (m.index ?? 0) + m[1].length;
+      decos.push(Decoration.inline(from, from + m[2].length + 1, { class: 'hashtag' }));
+    }
+  });
+  return DecorationSet.create(doc, decos);
+}
+const Hashtags = Extension.create({
+  name: 'hashtags',
+  addProseMirrorPlugins() {
+    const key = new PluginKey('hashtags');
+    return [
+      new Plugin({
+        key,
+        state: {
+          init: (_c, state) => hashtagDecorations(state.doc),
+          apply: (tr, old) => (tr.docChanged ? hashtagDecorations(tr.doc) : old),
+        },
+        props: { decorations: (state) => key.getState(state) },
+      }),
+    ];
+  },
+});
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
@@ -77,9 +113,21 @@ export function RichEditor(props: EditorProps) {
         Typography,
         Placeholder.configure({ placeholder: props.placeholder ?? 'Start writing…' }),
         TableKit.configure({ table: { resizable: false } }),
+        Hashtags,
       ],
       editorProps: {
         attributes: { class: 'ProseMirror', spellcheck: 'true', 'aria-label': 'Note body', role: 'textbox', 'aria-multiline': 'true' },
+        // Pasting Markdown from another app (plain text only) converts it to formatting.
+        handlePaste: (_view, event) => {
+          const data = event.clipboardData;
+          if (!data) return false;
+          const html = data.getData('text/html');
+          const text = data.getData('text/plain');
+          if (html || !text || !looksLikeMarkdown(text)) return false;
+          if (editor()?.isActive('codeBlock')) return false;
+          editor()?.chain().focus().insertContent(markdownToHtml(text)).run();
+          return true;
+        },
         handleDOMEvents: {
           click: (_view, ev) => {
             // Cmd/Ctrl+click opens links in the system browser
@@ -94,6 +142,7 @@ export function RichEditor(props: EditorProps) {
       },
       onUpdate: ({ editor: e }) => props.onChange(e.getHTML(), editorText(e)),
       onTransaction: () => setTick((t) => t + 1),
+      onBlur: () => props.onBlur?.(),
     });
     setEditor(ed);
     props.onReady?.(ed);

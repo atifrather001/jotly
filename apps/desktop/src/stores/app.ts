@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { call as invoke, errorMessage } from '../lib/api';
-import { markdownToHtml } from '../lib/html';
+import { markdownToHtml, parseMarkdownFile } from '../lib/markdown';
 
 export type View = 'home' | 'notes' | 'tasks' | 'search' | 'trash' | 'settings';
 
@@ -154,6 +154,14 @@ export interface Toast {
   id: number;
   kind: 'info' | 'success' | 'error';
   text: string;
+}
+
+export interface CloudBackupConfig {
+  folder: string | null;
+  interval_minutes: number;
+  include_markdown: boolean;
+  last_run: string | null;
+  last_error: string | null;
 }
 
 export interface LockStatus {
@@ -784,6 +792,67 @@ function useApp() {
     await loadAll();
     return r;
   }
+  /** Import .md/.txt files. Each file becomes a note; front matter and #hashtags become tags. */
+  async function importMarkdownFiles(files: { name: string; text: string; folder?: string }[], defaultNotebook = 'Imported Markdown') {
+    const nbCache = new Map<string, string>();
+    async function notebookId(name: string) {
+      const key = name.toLowerCase();
+      if (nbCache.has(key)) return nbCache.get(key)!;
+      const existing = notebooks.find((n) => n.name.toLowerCase() === key);
+      const id = existing ? existing.id : ((await invoke('create_notebook', { name, stack: null, color: null })) as Notebook).id;
+      nbCache.set(key, id);
+      return id;
+    }
+    const tagCache = new Map<string, string>(tags.map((t) => [t.name.toLowerCase(), t.id]));
+    async function tagId(name: string) {
+      const key = name.toLowerCase();
+      if (tagCache.has(key)) return tagCache.get(key)!;
+      const t = (await invoke('create_tag', { name, parentId: null, color: null })) as Tag;
+      tagCache.set(key, t.id);
+      return t.id;
+    }
+    let imported = 0;
+    const failed: string[] = [];
+    for (const f of files) {
+      try {
+        const parsed = parseMarkdownFile(f.text, f.name);
+        const nb = await notebookId(f.folder || defaultNotebook);
+        const note = (await invoke('create_note', { title: parsed.title, body: parsed.text, notebookId: nb, bodyHtml: parsed.html })) as Note;
+        if (parsed.tags.length) {
+          const ids = [] as string[];
+          for (const t of parsed.tags) ids.push(await tagId(t));
+          await invoke('set_note_tags', { noteId: note.id, tagIds: ids });
+        }
+        imported++;
+      } catch (e) {
+        failed.push(`${f.name}: ${errorMessage(e)}`);
+      }
+    }
+    await loadAll();
+    return { imported, failed };
+  }
+  // ── Cloud folder backup ──
+  async function getCloudBackup() {
+    return (await invoke('get_cloud_backup')) as CloudBackupConfig;
+  }
+  async function setCloudBackup(folder: string | null, intervalMinutes: number, includeMarkdown: boolean) {
+    return (await invoke('set_cloud_backup', { folder, intervalMinutes, includeMarkdown })) as CloudBackupConfig;
+  }
+  async function runCloudBackup() {
+    return (await invoke('run_cloud_backup')) as { path: string; notes: number; markdown_files: number; at: string };
+  }
+  async function detectCloudFolders() {
+    return (await invoke('detect_cloud_folders')) as { name: string; path: string }[];
+  }
+  async function listCloudSnapshots() {
+    return (await invoke('list_cloud_snapshots')) as { path: string; modified: string; size: number }[];
+  }
+  async function restoreCloudSnapshot(path: string) {
+    await invoke('restore_cloud_snapshot', { path });
+    setSelectedNoteId(null);
+    await loadAll();
+  }
+
   async function exportNote(noteId: string, format: 'md' | 'html' | 'enex' | 'pdf' | 'txt') {
     return (await invoke('export_note_cmd', { noteId, format })) as string;
   }
@@ -1071,6 +1140,13 @@ function useApp() {
     setAutoLock,
     ensureUnlocked,
     consumeFocusTitle,
+    importMarkdownFiles,
+    getCloudBackup,
+    setCloudBackup,
+    runCloudBackup,
+    detectCloudFolders,
+    listCloudSnapshots,
+    restoreCloudSnapshot,
     encryptNote,
     decryptNote,
     createShare,

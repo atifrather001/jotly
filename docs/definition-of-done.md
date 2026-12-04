@@ -36,6 +36,9 @@ status: what is verified, what is scaffolded, and what remains.
 | Encryption + lock | ✅ per-note AEAD, library lock, auto-lock |
 | Sharing roles + comments | ✅ view/comment/edit, threaded comments |
 | Tasks + repeat + reminders | ✅ RRULE, OS notifications |
+| #hashtags become tags | ✅ editor decoration + tag sync in `NoteEditor.tsx` |
+| Markdown paste + .md file/folder import | ✅ `lib/markdown.ts`, Settings → Import |
+| Backup to a cloud-synced folder + restore | ✅ `cloud_backup.rs`, Settings → Cloud backup |
 | Templates | ✅ 20 built-in + user templates |
 | Quick capture window | ✅ separate `capture` window + global shortcut |
 | Bulk actions / multi-select | ✅ list selection + batch move/delete |
@@ -100,7 +103,7 @@ All items in `docs/security.md` are checked, including:
 ## Verification commands
 
 ```bash
-cargo test --workspace                 # 113 tests
+cargo test --workspace                 # 115 tests
 node --test packages/ui-tokens/test    # 26 contrast tests (WCAG AA)
 node --test apps/clipper/test          # 28 extractor + queue tests
 cargo build --workspace

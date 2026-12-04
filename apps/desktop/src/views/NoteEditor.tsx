@@ -1,4 +1,4 @@
-import { createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
 import type { App, NoteVersion } from '../stores/app';
 import { RichEditor } from '../components/Editor';
 import { Dropdown } from '../components/Overlays';
@@ -10,6 +10,8 @@ import { PresenceBar } from '../components/PresenceBar';
 import { CommentsPanel } from '../components/CommentsPanel';
 import { AiPanel } from '../components/AiPanel';
 import { errorMessage } from '../lib/api';
+import { extractHashtags } from '../lib/markdown';
+import { htmlToText } from '../lib/html';
 import {
   IconBook, IconChevron, IconCopy, IconDownload, IconHistory, IconLock, IconMessage, IconMore,
   IconPaperclip, IconShare, IconSparkle, IconStar, IconTag, IconTrash, IconX,
@@ -82,9 +84,52 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
     pendingHtml = null;
     titleDirty = false;
     await app.saveNoteContent(id, title(), html, text);
+    lastText = text;
+    void syncHashtags(text, false);
     changedSinceSnapshot = true;
     if (Date.now() - lastSnapshot > SNAPSHOT_EVERY_MS) await snapshot();
   }
+  // #hashtags in the body become tags. Tags that came from a hashtag are removed
+  // again when the hashtag is deleted from the text; tags added by hand stay.
+  let lastText: string | null = null;
+  let hashtagNames: Set<string> | null = null; // lowercased, as of the last full sync
+  let syncing = Promise.resolve();
+  function syncHashtags(text: string, complete: boolean) {
+    syncing = syncing.then(() => doSyncHashtags(text, complete)).catch((e) => console.error('hashtags', e));
+    return syncing;
+  }
+  async function doSyncHashtags(text: string, complete: boolean) {
+    if (encrypted()) return;
+    const found = extractHashtags(text, complete);
+    const foundKeys = new Set(found.map((t) => t.toLowerCase()));
+    const current = app.noteTagIds(id);
+    const next = new Set(current);
+    for (const name of found) {
+      const tag = await app.createTag(name);
+      next.add(tag.id);
+    }
+    if (complete && hashtagNames) {
+      for (const gone of hashtagNames) {
+        if (foundKeys.has(gone)) continue;
+        const tag = app.tags().find((t) => t.name.toLowerCase() === gone);
+        if (tag) next.delete(tag.id);
+      }
+    }
+    hashtagNames = complete ? foundKeys : new Set([...(hashtagNames ?? []), ...foundKeys]);
+    if (next.size !== current.length || current.some((t) => !next.has(t))) await app.setNoteTags(id, [...next]);
+  }
+  // Existing notes: pick up hashtags already in the text when the note opens.
+  createEffect(() => {
+    const c = content();
+    if (!c || c.encrypted || lastText !== null) return;
+    lastText = htmlToText(c.html);
+    if (lastText.includes('#')) void syncHashtags(lastText, true);
+  });
+  function fullHashtagSync() {
+    const text = lastText ?? pendingText;
+    if (text) void syncHashtags(text, true);
+  }
+
   async function snapshot() {
     if (!changedSinceSnapshot) return;
     try {
@@ -104,7 +149,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
   window.addEventListener('beforeunload', beforeUnload);
   onCleanup(() => {
     window.removeEventListener('beforeunload', beforeUnload);
-    void flush().then(snapshot);
+    void flush().then(() => { fullHashtagSync(); return snapshot(); });
   });
 
   const notebookName = createMemo(() => app.notebooks().find((n) => n.id === note()?.notebook_id)?.name ?? 'No notebook');
@@ -346,6 +391,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
                 }}
                 requestLink={(cur) => app.promptText('Link', { value: cur, placeholder: 'https://example.com', message: 'Leave empty to remove the link.', confirmLabel: 'Apply' }).then((v) => (v === null && cur ? null : v ?? null))}
                 onError={(m) => app.toast(m, 'error')}
+                onBlur={() => void flush().then(fullHashtagSync)}
                 header={
                   <>
                     <input

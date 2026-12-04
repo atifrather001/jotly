@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.14.0] — 2026-12-04 — Hashtags, Markdown and cloud-folder backup
+
+### Added
+- #hashtags typed in a note become tags automatically and are highlighted in
+  the editor. Nested tags (`#home/kitchen`) work. Deleting the hashtag removes
+  the tag it added; tags added by hand are never removed. Encrypted notes are
+  skipped.
+- Markdown paste: plain-text Markdown pasted into a note becomes headings,
+  lists, checklists, tables, code blocks, quotes and links.
+- Markdown import (Settings → Import): pick `.md` files or a whole folder
+  (each folder becomes a notebook). Front-matter title and tags, the first
+  `#` heading and #hashtags are used. Works with Obsidian, Bear, Joplin and
+  Notion exports.
+- Cloud backup (Settings → Cloud backup): pick a OneDrive, iCloud Drive,
+  Google Drive or Dropbox folder (detected automatically) or any path. Jotly
+  writes a consistent database snapshot (`Jotly Backup/jotly-library.db`),
+  keeps the last 10 dated snapshots in `history/`, and optionally a Markdown
+  copy of every non-encrypted note. Runs every 5/15/30/60 minutes when the
+  library changed, or on demand. Restore replaces the local library with any
+  snapshot after saving the current one to `backups/pre-restore-*.db`.
+  Scheduled runs never overwrite an existing backup with an empty library, so
+  a fresh install can be pointed at the folder and then restored.
+
+### Fixed
+- Markdown export of tables: Tiptap wraps cell text in paragraphs, which broke
+  rows across lines. Cells are now single-line and `|` is escaped.
+
+### Verified
+- `cargo test --workspace` (115 passed), `tsc --noEmit` and `vite build` pass.
+- In the running app: hashtags created tags, Markdown paste produced a table
+  and checklist, backup wrote to `~/OneDrive/Jotly Backup`, and restoring a
+  snapshot brought back a deleted note.
+
 ## [0.13.0] — 2026-12-03 — Working desktop app (Evernote-style UI)
 
 ### Fixed

@@ -34,62 +34,6 @@ export function textToHtml(text: string): string {
     .join('');
 }
 
-function inline(s: string): string {
-  return escapeHtml(s)
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|\W)\*(.+?)\*(?=\W|$)/g, '$1<em>$2</em>')
-    .replace(/`(.+?)`/g, '<code>$1</code>')
-    .replace(/\[(.+?)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
-}
-
-/** Tiny Markdown → HTML converter used for templates (headings, lists, tasks, quotes). */
-export function markdownToHtml(md: string): string {
-  const lines = md.replace(/\r\n/g, '\n').split('\n');
-  const out: string[] = [];
-  let list: 'ul' | 'ol' | 'task' | null = null;
-  const close = () => {
-    if (list) out.push(list === 'ol' ? '</ol>' : '</ul>');
-    list = null;
-  };
-  const open = (kind: 'ul' | 'ol' | 'task') => {
-    if (list === kind) return;
-    close();
-    out.push(kind === 'ol' ? '<ol>' : kind === 'task' ? '<ul data-type="taskList">' : '<ul>');
-    list = kind;
-  };
-  for (const raw of lines) {
-    const line = raw.trimEnd();
-    let m: RegExpMatchArray | null;
-    if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
-      close();
-      const lvl = Math.min(m[1].length, 3);
-      out.push(`<h${lvl}>${inline(m[2])}</h${lvl}>`);
-    } else if ((m = line.match(/^\s*[-*]\s+\[([ xX])\]\s?(.*)$/))) {
-      open('task');
-      out.push(`<li data-type="taskItem" data-checked="${m[1] !== ' '}"><p>${inline(m[2])}</p></li>`);
-    } else if ((m = line.match(/^\s*[-*]\s+(.*)$/))) {
-      open('ul');
-      out.push(`<li><p>${inline(m[1])}</p></li>`);
-    } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
-      open('ol');
-      out.push(`<li><p>${inline(m[1])}</p></li>`);
-    } else if ((m = line.match(/^>\s?(.*)$/))) {
-      close();
-      out.push(`<blockquote><p>${inline(m[1])}</p></blockquote>`);
-    } else if (/^(-{3,}|\*{3,})$/.test(line)) {
-      close();
-      out.push('<hr>');
-    } else if (line === '') {
-      close();
-    } else {
-      close();
-      out.push(`<p>${inline(line)}</p>`);
-    }
-  }
-  close();
-  return out.join('');
-}
-
 /** First ~N chars of meaningful text for list previews. */
 export function snippet(text: string, n = 140): string {
   const t = (text || '').replace(/\[(x| )\]\s/g, '').replace(/\s+/g, ' ').trim();

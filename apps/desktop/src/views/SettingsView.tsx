@@ -1,6 +1,7 @@
 import { createSignal, For, Show, onMount } from 'solid-js';
 import type { App } from '../stores/app';
 import { errorMessage, isTauri } from '../lib/api';
+import type { CloudBackupConfig } from '../stores/app';
 
 export function SettingsView(props: { app: App }) {
   const app = props.app;
@@ -52,7 +53,68 @@ export function SettingsView(props: { app: App }) {
     }
   }
 
-  onMount(() => { refresh(); loadAi(); });
+  // ── Cloud folder backup ──
+  const [cloud, setCloud] = createSignal<CloudBackupConfig | null>(null);
+  const [cloudFolders, setCloudFolders] = createSignal<{ name: string; path: string }[]>([]);
+  const [snapshots, setSnapshots] = createSignal<{ path: string; modified: string; size: number }[]>([]);
+  const [folderInput, setFolderInput] = createSignal('');
+
+  async function loadCloud() {
+    if (!isTauri()) return;
+    try {
+      const cfg = await app.getCloudBackup();
+      setCloud(cfg);
+      setFolderInput(cfg.folder ?? '');
+      setCloudFolders(await app.detectCloudFolders());
+      setSnapshots(await app.listCloudSnapshots());
+    } catch (e) {
+      setMsg(errorMessage(e));
+    }
+  }
+
+  async function saveCloud(patch: Partial<CloudBackupConfig>) {
+    const cur = cloud() ?? { folder: null, interval_minutes: 15, include_markdown: true, last_run: null, last_error: null };
+    const next = { ...cur, ...patch };
+    try {
+      setCloud(await app.setCloudBackup(next.folder, next.interval_minutes, next.include_markdown));
+      setSnapshots(await app.listCloudSnapshots());
+      if (patch.folder !== undefined) app.toast(next.folder ? 'Backup folder saved' : 'Cloud backup turned off', 'success');
+    } catch (e) {
+      setMsg(errorMessage(e));
+    }
+  }
+
+  async function backupNow() {
+    setBusy(true);
+    try {
+      const r = await app.runCloudBackup();
+      app.toast(`Backed up ${r.notes} notes`, 'success');
+      await loadCloud();
+    } catch (e) {
+      setMsg(errorMessage(e));
+      await loadCloud();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreSnapshot(path: string) {
+    const ok = await app.confirmAction('Restore this backup?', {
+      message: 'This replaces every note on this computer with the backup. Your current library is saved first as a local backup.',
+      confirmLabel: 'Restore',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await app.restoreCloudSnapshot(path);
+      app.toast('Library restored', 'success');
+      await refresh();
+    } catch (e) {
+      setMsg(errorMessage(e));
+    }
+  }
+
+  onMount(() => { refresh(); loadAi(); loadCloud(); });
 
   async function doBackup() {
     setBusy(true);
@@ -83,6 +145,34 @@ export function SettingsView(props: { app: App }) {
         warnings.push(...(r.warnings ?? []));
       }
       setMsg(`Imported ${notes} note${notes === 1 ? '' : 's'}, ${tags} tag${tags === 1 ? '' : 's'}, ${attachments} attachment${attachments === 1 ? '' : 's'}.` + (warnings.length ? ` ${warnings.length} warning(s): ${warnings.slice(0, 3).join('; ')}` : ''));
+      app.toast('Import complete', 'success');
+    } catch (e) {
+      setMsg(errorMessage(e));
+    } finally {
+      input.value = '';
+      setBusy(false);
+    }
+  }
+
+  async function onImportMarkdown(input: HTMLInputElement, asFolder: boolean) {
+    const files = Array.from(input.files ?? []).filter((f) => /\.(md|markdown|mdown|txt)$/i.test(f.name));
+    if (files.length === 0) {
+      input.value = '';
+      setMsg('No Markdown (.md) files found.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = [] as { name: string; text: string; folder?: string }[];
+      for (const f of files) {
+        // In folder mode each sub-folder becomes a notebook ("Folder/Sub/note.md" -> "Sub").
+        const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+        const parts = rel.split('/').filter(Boolean);
+        const folder = asFolder && parts.length >= 2 ? parts[parts.length - 2] : undefined;
+        payload.push({ name: f.name, text: await f.text(), folder });
+      }
+      const r = await app.importMarkdownFiles(payload);
+      setMsg(`Imported ${r.imported} Markdown note${r.imported === 1 ? '' : 's'}.` + (r.failed.length ? ` ${r.failed.length} failed: ${r.failed.slice(0, 3).join('; ')}` : ''));
       app.toast('Import complete', 'success');
     } catch (e) {
       setMsg(errorMessage(e));
@@ -206,6 +296,20 @@ export function SettingsView(props: { app: App }) {
                  onChange={(e) => onImportFile(e.currentTarget)} />
         </label>
         <div class="text-caption text-fg-muted mt-2">Each file becomes a notebook named after the file. Formatting, tags, checklists and attachments are kept. You can pick several files at once.</div>
+        <div class="flex gap-2 mt-3 flex-wrap">
+          <label class="btn btn-sm btn-ghost" style={{ cursor: 'pointer' }}>
+            Import Markdown files (.md)
+            <input type="file" accept=".md,.markdown,.mdown,.txt" multiple style={{ display: 'none' }}
+                   onChange={(e) => onImportMarkdown(e.currentTarget, false)} />
+          </label>
+          <label class="btn btn-sm btn-ghost" style={{ cursor: 'pointer' }}>
+            Import Markdown folder
+            <input type="file" multiple style={{ display: 'none' }}
+                   ref={(el) => { el.setAttribute('webkitdirectory', ''); el.setAttribute('directory', ''); }}
+                   onChange={(e) => onImportMarkdown(e.currentTarget, true)} />
+          </label>
+        </div>
+        <div class="text-caption text-fg-muted mt-2">Works with Obsidian, Bear, Joplin and Notion exports. The first # heading or front-matter title becomes the note title; front-matter tags and #hashtags become tags. Files go into "Imported Markdown"; in folder mode each folder becomes a notebook. Local images referenced by relative paths are not copied.</div>
       </section>
 
       <section class="card mb-4">
@@ -217,6 +321,80 @@ export function SettingsView(props: { app: App }) {
         <div class="text-caption text-fg-muted mt-2">
           {isTauri() ? 'Files are saved to Downloads/Jotly.' : 'Demo mode: exports are simulated. Run the desktop app to write real files.'}
         </div>
+      </section>
+
+      <section class="card mb-4">
+        <div class="flex items-center justify-between mb-2">
+          <div class="font-medium text-sm">Cloud backup</div>
+          <Show when={cloud()?.folder}>
+            <button class="btn btn-sm btn-primary" onClick={backupNow} disabled={busy()}>Back up now</button>
+          </Show>
+        </div>
+        <Show when={isTauri()} fallback={<div class="text-caption text-fg-muted">Demo mode: cloud backup needs the desktop app.</div>}>
+          <div class="text-caption text-fg-muted mb-2">
+            Pick a folder that OneDrive, iCloud Drive, Google Drive or Dropbox syncs. Jotly copies a snapshot of your library there on a schedule, so it reaches the cloud automatically.
+          </div>
+          <Show when={cloudFolders().length > 0}>
+            <div class="flex flex-wrap gap-2 mb-2">
+              <For each={cloudFolders()}>
+                {(f) => (
+                  <button class="btn btn-sm btn-ghost" title={f.path} onClick={() => { setFolderInput(f.path); saveCloud({ folder: f.path }); }}>
+                    Use {f.name}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+          <div class="flex gap-2 mb-2">
+            <input class="input flex-1" placeholder="Folder path, e.g. C:\Users\you\OneDrive" value={folderInput()} onInput={(e) => setFolderInput(e.currentTarget.value)} />
+            <button class="btn btn-sm btn-ghost" onClick={() => saveCloud({ folder: folderInput().trim() || null })}>Save folder</button>
+            <Show when={cloud()?.folder}>
+              <button class="btn btn-sm btn-ghost" onClick={() => { setFolderInput(''); saveCloud({ folder: null }); }}>Turn off</button>
+            </Show>
+          </div>
+          <div class="flex items-center gap-4 mb-2 text-sm">
+            <label class="flex items-center gap-2">
+              Back up every
+              <select class="input" style={{ width: '140px' }} value={String(cloud()?.interval_minutes ?? 15)} onChange={(e) => saveCloud({ interval_minutes: Number(e.currentTarget.value) })}>
+                <option value="0">Manual only</option>
+                <option value="5">5 minutes</option>
+                <option value="15">15 minutes</option>
+                <option value="30">30 minutes</option>
+                <option value="60">1 hour</option>
+              </select>
+            </label>
+            <label class="flex items-center gap-2">
+              <input type="checkbox" checked={cloud()?.include_markdown ?? true} onChange={(e) => saveCloud({ include_markdown: e.currentTarget.checked })} />
+              Also save Markdown copies of notes
+            </label>
+          </div>
+          <Show when={cloud()?.folder}>
+            <div class="text-caption text-fg-muted mb-1">
+              Folder: <code>{cloud()?.folder}</code>
+              {' · '}Last backup: {cloud()?.last_run ? new Date(cloud()!.last_run!).toLocaleString() : 'not yet'}
+            </div>
+          </Show>
+          <Show when={cloud()?.last_error}>
+            <div class="text-caption mb-1" style={{ color: 'var(--danger, #c0392b)' }}>Last error: {cloud()?.last_error}</div>
+          </Show>
+          <Show when={snapshots().length > 0}>
+            <div class="font-medium text-sm mt-3 mb-1">Snapshots in the backup folder</div>
+            <ul class="list-none divide-y divide-border">
+              <For each={snapshots()}>
+                {(s) => (
+                  <li class="p-2 text-sm flex items-center justify-between gap-2">
+                    <span>{new Date(s.modified).toLocaleString()}</span>
+                    <span class="text-caption text-fg-muted">{human(s.size)}</span>
+                    <button class="btn btn-sm btn-ghost" onClick={() => restoreSnapshot(s.path)}>Restore</button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+          <div class="text-caption text-fg-muted mt-2">
+            Your live library stays on this computer; only snapshots go to the cloud folder. Encrypted notes stay encrypted in snapshots and are left out of the Markdown copies. To move to another PC, install Jotly there, point it at the same folder and press Restore.
+          </div>
+        </Show>
       </section>
 
       <section class="card mb-4">

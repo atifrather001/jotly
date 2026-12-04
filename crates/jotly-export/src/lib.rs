@@ -376,6 +376,8 @@ pub fn html_to_markdown(html: &str) -> String {
     let mut quote = 0usize;
     let mut row_cells = 0usize;
     let mut header_row = false;
+    let mut in_cell = false;
+    let mut cell_paras = 0usize;
     let mut rest = html;
     let newline = |out: &mut String| { if !out.is_empty() && !out.ends_with('\n') { out.push('\n'); } };
     while !rest.is_empty() {
@@ -383,7 +385,9 @@ pub fn html_to_markdown(html: &str) -> String {
             let text = &rest[..i];
             if !text.is_empty() {
                 let t = unescape(text);
-                if in_pre { out.push_str(&t); } else { out.push_str(&t.replace('\n', " ")); }
+                if in_pre { out.push_str(&t); }
+                else if in_cell { out.push_str(&t.replace('\n', " ").replace('|', "\\|")); }
+                else { out.push_str(&t.replace('\n', " ")); }
             }
             let after = &rest[i..];
             let end = match after.find('>') { Some(e) => e, None => break };
@@ -398,6 +402,12 @@ pub fn html_to_markdown(html: &str) -> String {
                 ("h3", false) => { newline(&mut out); out.push_str("### "); }
                 ("h4", false) | ("h5", false) | ("h6", false) => { newline(&mut out); out.push_str("#### "); }
                 ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", true) => { out.push_str("\n\n"); }
+                ("p", false) | ("div", false) if in_cell => {
+                    if cell_paras > 0 { out.push_str("<br>"); }
+                    cell_paras += 1;
+                }
+                ("p", true) | ("div", true) if in_cell => {}
+                ("br", _) if in_cell => out.push_str("<br>"),
                 ("p", false) | ("div", false) => {
                     if list_stack.is_empty() { newline(&mut out); }
                     if quote > 0 && list_stack.is_empty() { out.push_str(&"> ".repeat(quote)); }
@@ -442,9 +452,10 @@ pub fn html_to_markdown(html: &str) -> String {
                     out.push('\n');
                     if header_row { out.push('|'); for _ in 0..row_cells { out.push_str(" --- |"); } out.push('\n'); }
                 }
-                ("th", false) => { header_row = true; out.push(' '); }
-                ("td", false) => out.push(' '),
-                ("th" | "td", true) => { out.push_str(" |"); row_cells += 1; }
+                ("th", false) => { header_row = true; in_cell = true; cell_paras = 0; out.push(' '); }
+                ("td", false) => { in_cell = true; cell_paras = 0; out.push(' '); }
+                ("th" | "td", true) => { in_cell = false; out.push_str(" |"); row_cells += 1; }
+                ("table", false) => { newline(&mut out); out.push('\n'); }
                 ("table", true) => out.push('\n'),
                 _ => {}
             }
@@ -490,6 +501,13 @@ fn escape_pdf_string(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tiptap_table_cells_become_single_line_markdown() {
+        let html = "<ul><li><p>item</p></li></ul><table><tbody><tr><th><p>a</p></th><th><p>b|c</p></th></tr><tr><td><p>1</p><p>x</p></td><td><p>2</p></td></tr></tbody></table>";
+        let md = super::html_to_markdown(html);
+        assert!(md.contains("- item\n\n| a | b\\|c |\n| --- | --- |\n| 1<br>x | 2 |"), "{md}");
+    }
+
     use super::*;
     use tempfile::NamedTempFile;
 

@@ -2239,3 +2239,60 @@ pub fn ai_apply_action_items(state: State<'_, AppState>, note_id: String, respon
     }
     Ok(items)
 }
+
+// ── Cloud folder backup ─────────────────────────────────────────────────────
+
+fn data_dir(state: &State<'_, AppState>) -> Result<std::path::PathBuf, String> {
+    let db = state.db_path().map_err(|e| e.to_string())?;
+    db.parent().map(|p| p.to_path_buf()).ok_or_else(|| "no data dir".to_string())
+}
+
+#[tauri::command]
+pub fn get_cloud_backup(state: State<'_, AppState>) -> Result<crate::cloud_backup::CloudBackupConfig, String> {
+    Ok(crate::cloud_backup::load_config(&data_dir(&state)?))
+}
+
+/// Set (or clear, with an empty folder) the cloud backup folder and interval.
+#[tauri::command]
+pub fn set_cloud_backup(
+    state: State<'_, AppState>,
+    folder: Option<String>,
+    interval_minutes: u64,
+    include_markdown: bool,
+) -> Result<crate::cloud_backup::CloudBackupConfig, String> {
+    let dir = data_dir(&state)?;
+    let mut cfg = crate::cloud_backup::load_config(&dir);
+    let folder = folder.map(|f| f.trim().trim_matches('"').to_string()).filter(|f| !f.is_empty());
+    if let Some(f) = &folder {
+        if !std::path::Path::new(f).is_dir() {
+            return Err(format!("Folder not found: {f}"));
+        }
+    }
+    cfg.folder = folder;
+    cfg.interval_minutes = interval_minutes;
+    cfg.include_markdown = include_markdown;
+    cfg.last_error = None;
+    crate::cloud_backup::save_config(&dir, &cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+pub fn run_cloud_backup(state: State<'_, AppState>) -> Result<crate::cloud_backup::CloudBackupResult, String> {
+    crate::cloud_backup::run(&data_dir(&state)?)
+}
+
+#[tauri::command]
+pub fn detect_cloud_folders() -> Vec<crate::cloud_backup::CloudFolder> {
+    crate::cloud_backup::detect_folders()
+}
+
+#[tauri::command]
+pub fn list_cloud_snapshots(state: State<'_, AppState>) -> Result<Vec<crate::cloud_backup::CloudSnapshot>, String> {
+    Ok(crate::cloud_backup::list_snapshots(&data_dir(&state)?))
+}
+
+/// Replace the local library with a snapshot from the backup folder.
+#[tauri::command]
+pub fn restore_cloud_snapshot(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    crate::cloud_backup::restore(&data_dir(&state)?, std::path::Path::new(&path))
+}

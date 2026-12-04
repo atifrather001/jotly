@@ -7,6 +7,7 @@ use tracing::info;
 
 mod app_state;
 mod clipper;
+mod cloud_backup;
 mod commands;
 mod reminders;
 
@@ -32,6 +33,9 @@ fn main() {
 
             // Reminder scheduler (fires with the main window closed).
             reminders::spawn(db_path.clone(), app.handle().clone());
+
+            // Automatic backup to a cloud-synced folder (OneDrive, iCloud, Drive, Dropbox).
+            cloud_backup::spawn(data_dir.clone());
 
             // Loopback web-clipper channel (127.0.0.1, OS-assigned port).
             let token = uuid::Uuid::now_v7().to_string().replace('-', "");
@@ -157,6 +161,12 @@ fn main() {
             commands::lock_library,
             commands::is_locked,
             commands::set_app_lock,
+            commands::get_cloud_backup,
+            commands::set_cloud_backup,
+            commands::run_cloud_backup,
+            commands::detect_cloud_folders,
+            commands::list_cloud_snapshots,
+            commands::restore_cloud_snapshot,
             commands::touch_activity,
             commands::check_auto_lock,
             commands::set_auto_lock,

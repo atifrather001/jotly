@@ -224,6 +224,16 @@ export async function mockInvoke(cmd: string, a: Record<string, any>): Promise<u
       return { locked: false, auto_lock_secs: 0, has_passphrase: true, unlocked: true, app_lock: false };
     case 'unlock_library': return { locked: false, auto_lock_secs: 0, has_passphrase: true, unlocked: true, app_lock: false };
     case 'touch_activity': case 'set_auto_lock': return null;
+    case 'get_cloud_backup': return JSON.parse(localStorage.getItem('jotly-demo-cloud') || 'null') ?? { folder: null, interval_minutes: 15, include_markdown: true, last_run: null, last_error: null };
+    case 'set_cloud_backup': {
+      const cfg = { folder: a.folder ?? null, interval_minutes: a.intervalMinutes, include_markdown: a.includeMarkdown, last_run: null, last_error: null };
+      localStorage.setItem('jotly-demo-cloud', JSON.stringify(cfg));
+      return cfg;
+    }
+    case 'run_cloud_backup': throw new Error('Cloud backup needs the desktop app');
+    case 'detect_cloud_folders': return [];
+    case 'list_cloud_snapshots': return [];
+    case 'restore_cloud_snapshot': throw new Error('Restore needs the desktop app');
     case 'encrypt_note_cmd': { const n = find(a.noteId); n.encrypted = true; return done(null); }
     case 'decrypt_note_cmd': { const n = find(a.noteId); n.encrypted = false; return done(n.body_text); }
     // attachments
