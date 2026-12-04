@@ -320,6 +320,12 @@ export function NoteList(props: { app: App }) {
           return (
             <Show when={!many()} fallback={
               <div class="menu note-ctx-menu" role="menu" style={{ position: 'fixed', left: `${m().x}px`, top: `${m().y}px`, 'margin-top': '0' }}>
+                <button class="menu-item" role="menuitem" onClick={() => { closeMenu(); setBulkMenu('tag'); }}>
+                  <IconTag size={14} /> Add tag to {picked().size} notes…
+                </button>
+                <button class="menu-item" role="menuitem" onClick={() => { closeMenu(); setBulkMenu('move'); }}>
+                  <IconBook size={14} /> Move {picked().size} notes to notebook…
+                </button>
                 <button class="menu-item" role="menuitem" onClick={() => { closeMenu(); void bulkShortcut(targets(m().id)); }}>
                   <IconStar size={14} /> Toggle Shortcuts for {picked().size} notes
                 </button>

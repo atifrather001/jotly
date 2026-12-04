@@ -544,7 +544,7 @@ kbd {
 .chip.tag-chip .tag-chip-x:hover, .chip.tag-chip .tag-chip-x:focus-visible { background: var(--destructive); color: #fff; border-color: var(--destructive); }
 .bulk-btn { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 3px; border-radius: 6px; font-size: 12px; color: var(--fg); }
 .bulk-btn:hover { background: var(--accent-alpha-10); }
-.bulk-bar { flex-wrap: nowrap; overflow: hidden; }
+.bulk-bar { flex-wrap: nowrap; }
 .bulk-bar .bulk-btn { flex-shrink: 0; }
 .bulk-bar .bulk-clear { margin-right: 2px; }
 
