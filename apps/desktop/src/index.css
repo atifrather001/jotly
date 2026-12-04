@@ -532,3 +532,13 @@ kbd {
 .bulk-bar { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 .bulk-count { font-size: var(--fs-caption, 12px); font-weight: 600; margin-right: 6px; }
 .bulk-menu { position: absolute; top: 100%; left: 0; z-index: 50; min-width: 180px; max-height: 280px; overflow-y: auto; }
+
+/* Note tag chips: round remove button on the top-right corner */
+.chip.tag-chip { position: relative; padding-right: 12px; margin: 5px 6px 0 0; }
+.chip.tag-chip .tag-chip-x {
+  position: absolute; top: -8px; right: -8px; width: 18px; height: 18px;
+  border-radius: 50%; align-items: center; justify-content: center;
+  background: var(--fg-muted); color: var(--surface); border: 2px solid var(--surface);
+  box-shadow: 0 1px 2px rgba(0,0,0,.35); cursor: pointer;
+}
+.chip.tag-chip .tag-chip-x:hover, .chip.tag-chip .tag-chip-x:focus-visible { background: var(--destructive); color: #fff; border-color: var(--destructive); }

@@ -294,10 +294,10 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
           <div class="flex items-center" style={{ gap: '6px', 'flex-wrap': 'wrap', flex: '1', 'min-width': '0' }}>
             <For each={noteTags()}>
               {(t) => (
-                <span class="chip">
+                <span class="chip tag-chip">
                   <IconTag size={11} /> {t!.name}
-                  <button aria-label={`Remove tag ${t!.name}`} onClick={() => removeTag(t!.id, t!.name)}>
-                    <IconX size={11} />
+                  <button class="tag-chip-x" title={`Remove tag "${t!.name}" from this note`} aria-label={`Remove tag ${t!.name}`} onClick={() => removeTag(t!.id, t!.name)}>
+                    <IconX size={10} />
                   </button>
                 </span>
               )}

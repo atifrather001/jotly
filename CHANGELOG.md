@@ -15,6 +15,8 @@
   Delete key, with Undo.
 
 ### Fixed
+- Tags on a note now have a clear round × on the top-right corner to remove
+  them.
 - "Save as template" keeps the note's formatting (headings, lists, tables)
   and the `{{title}}` placeholder.
 

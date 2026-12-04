@@ -168,6 +168,7 @@ Select several notes
 - [ ] 16.18 Move to trash removes them all; Undo brings them all back.
 - [ ] 16.19 Delete key, the hover trash icon and right-click → Move N notes to trash all act on the whole selection.
 - [ ] 16.20 A plain click, Esc, or switching notebook/tag clears the selection.
+- [ ] 16.21 Each tag on a note has a round × on its top-right corner; clicking it removes that tag from the note (and its #hashtag text, if it came from one).
 
 ## Dropped
 
