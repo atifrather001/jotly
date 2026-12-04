@@ -41,7 +41,7 @@
       "icons/*",
       "entitlements.plist"
     ],
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "macos": {
       "frameworks": [],
       "minimumSystemVersion": "12.0",
