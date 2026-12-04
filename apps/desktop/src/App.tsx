@@ -1,3 +1,4 @@
+import { AboutDialog } from './components/About';
 import { Show, Switch, Match, createSignal, onMount, onCleanup } from 'solid-js';
 
 // Views
@@ -41,6 +42,19 @@ export function App() {
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         app.createNote('', '');
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
+        e.preventDefault();
+        app.setView('settings');
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const nb = app.notebooks()[Number(e.key) - 1];
+        if (nb) {
+          e.preventDefault();
+          app.openFilter({ kind: 'notebook', id: nb.id });
+        }
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -95,6 +109,7 @@ export function App() {
         </div>
         </Show>
       </Show>
+      <AboutDialog app={app} />
       <DialogHost app={app} />
       <ToastHost app={app} />
     </>

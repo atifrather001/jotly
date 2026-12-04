@@ -36,9 +36,7 @@ export function Sidebar(props: { app: App }) {
   return (
     <aside class="sidebar" aria-label="Navigation">
       <div class="flex items-center" style={{ gap: '10px', padding: '14px 16px 10px' }}>
-        <div style={{ width: '26px', height: '26px', 'border-radius': '7px', background: 'var(--gradient-primary)', display: 'flex', 'align-items': 'center', 'justify-content': 'center', color: 'var(--accent-fg)', 'font-weight': 800, 'font-size': '14px' }}>
-          J
-        </div>
+        <img src="/jotly-logo.png" alt="" width="28" height="28" style={{ 'border-radius': '7px', cursor: 'pointer' }} title="About Jotly" onClick={() => app.openAbout()} />
         <span style={{ 'font-weight': 700, 'font-size': '17px', 'letter-spacing': '-0.01em', flex: '1' }}>Jotly</span>
         <button
           class="icon-btn"

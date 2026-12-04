@@ -103,7 +103,7 @@ All items in `docs/security.md` are checked, including:
 ## Verification commands
 
 ```bash
-cargo test --workspace                 # 115 tests
+cargo test --workspace                 # 116 tests
 node --test packages/ui-tokens/test    # 26 contrast tests (WCAG AA)
 node --test apps/clipper/test          # 28 extractor + queue tests
 cargo build --workspace

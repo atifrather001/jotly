@@ -51,7 +51,7 @@ for the requirement-by-requirement status and known limitations, and
 ### Verify
 
 ```bash
-cargo test --workspace                  # 115 tests
+cargo test --workspace                  # 116 tests
 node --test packages/ui-tokens/test     # 26 WCAG AA contrast tests
 node --test apps/clipper/test           # 28 extractor + queue tests
 cargo run -p jotly-bench --release      # section-2 budgets

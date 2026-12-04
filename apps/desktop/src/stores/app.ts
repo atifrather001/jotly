@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
-import { call as invoke, errorMessage } from '../lib/api';
+import { call as invoke, errorMessage, isTauri } from '../lib/api';
 import { markdownToHtml, parseMarkdownFile } from '../lib/markdown';
 
 export type View = 'home' | 'notes' | 'tasks' | 'search' | 'trash' | 'settings';
@@ -156,6 +156,15 @@ export interface Toast {
   text: string;
 }
 
+export interface AppInfo {
+  name: string;
+  version: string;
+  tauri: string;
+  webview: string;
+  os: string;
+  arch: string;
+}
+
 export interface CloudBackupConfig {
   folder: string | null;
   interval_minutes: number;
@@ -200,6 +209,20 @@ function useApp() {
   const [listQuery, setListQuery] = createSignal('');
   const [toasts, setToasts] = createSignal<Toast[]>([]);
   const [dialog, setDialog] = createSignal<DialogRequest | null>(null);
+  const [aboutOpen, setAboutOpen] = createSignal(false);
+  const openAbout = () => setAboutOpen(true);
+  const closeAbout = () => setAboutOpen(false);
+  async function appInfo(): Promise<AppInfo> {
+    if (!isTauri()) return { name: 'Jotly', version: 'demo', tauri: '-', webview: '-', os: navigator.platform || 'Browser', arch: '' };
+    return (await invoke('app_info')) as AppInfo;
+  }
+  async function openProjectUrl(url: string) {
+    if (!isTauri()) { window.open(url, '_blank', 'noopener'); return; }
+    try { await invoke('open_project_url', { url }); } catch (e) { fail('Could not open link', e); }
+  }
+  async function thirdPartyLicenses(): Promise<string> {
+    return isTauri() ? ((await invoke('third_party_licenses')) as string) : 'License list is available in the desktop app.';
+  }
   const [theme, setThemeSig] = createSignal<Theme>((localStorage.getItem('jotly.theme') as Theme) || 'dark');
   const [saveState, setSaveState] = createSignal<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
@@ -365,6 +388,11 @@ function useApp() {
 
   async function loadAll() {
     await Promise.all([loadNotebooks(), loadTags(), loadNotes(), loadNoteTags(), loadSavedSearches()]);
+    if (isTauri() && localStorage.getItem('jotly.tagCleanup.v1') !== 'done') {
+      // Earlier versions left a tag behind after it was removed from its last note.
+      await pruneUnusedTags(tags.map((t) => t.id));
+      localStorage.setItem('jotly.tagCleanup.v1', 'done');
+    }
     if (!selectedNoteId() || !notes.some((n) => n.id === selectedNoteId())) {
       const last = localStorage.getItem('jotly.lastNote');
       const pick = notes.find((n) => n.id === last) ?? visibleNotes()[0];
@@ -542,8 +570,11 @@ function useApp() {
 
   async function purgeNote(id: string) {
     try {
+      const tagIds = noteTagIds(id);
       await invoke('purge_note', { id });
       setTrashed((prev) => prev.filter((n) => n.id !== id));
+      setNoteTagPairs((prev) => prev.filter((p) => p.note_id !== id));
+      await pruneUnusedTags(tagIds);
     } catch (e) {
       fail('Could not delete note', e);
     }
@@ -551,8 +582,12 @@ function useApp() {
 
   async function emptyTrash() {
     try {
+      const ids = new Set(trashed.map((t) => t.id));
+      const tagIds = noteTagPairs().filter((p) => ids.has(p.note_id)).map((p) => p.tag_id);
       const n: number = await invoke('empty_trash');
       setTrashed([]);
+      setNoteTagPairs((prev) => prev.filter((p) => !ids.has(p.note_id)));
+      await pruneUnusedTags(tagIds);
       toast(`Permanently deleted ${n} note${n === 1 ? '' : 's'}`, 'success');
     } catch (e) {
       fail('Could not empty trash', e);
@@ -584,13 +619,38 @@ function useApp() {
     }
   }
 
+  /**
+   * Delete tags that no note (including notes in the trash) uses any more.
+   * Only the given candidates are checked, so a tag just created from the
+   * sidebar for later use is kept.
+   */
+  async function pruneUnusedTags(candidates: Iterable<string>) {
+    const used = new Set(noteTagPairs().map((p) => p.tag_id));
+    const gone = [...new Set(candidates)].filter((id) => !used.has(id) && tags.some((t) => t.id === id));
+    for (const id of gone) {
+      try {
+        await invoke('delete_tag', { id });
+      } catch (e) {
+        console.error('prune tag', e);
+        continue;
+      }
+      setTags((prev) => prev.filter((t) => t.id !== id));
+      const f = filter();
+      if (f.kind === 'tag' && f.id === id) setFilter({ kind: 'all' });
+    }
+  }
+
   async function setNoteTags(note_id: string, tag_ids: string[]) {
     try {
+      const before = noteTagIds(note_id);
       await invoke('set_note_tags', { noteId: note_id, tagIds: tag_ids });
       setNoteTagPairs((prev) => [
         ...prev.filter((p) => p.note_id !== note_id),
         ...tag_ids.map((tag_id) => ({ note_id, tag_id })),
       ]);
+      // A tag removed from its last note disappears from the sidebar too.
+      const removed = before.filter((t) => !tag_ids.includes(t));
+      if (removed.length) await pruneUnusedTags(removed);
     } catch (e) {
       fail('Could not update tags', e);
       throw e;
@@ -1141,6 +1201,12 @@ function useApp() {
     ensureUnlocked,
     consumeFocusTitle,
     importMarkdownFiles,
+    aboutOpen,
+    openAbout,
+    closeAbout,
+    appInfo,
+    openProjectUrl,
+    thirdPartyLicenses,
     getCloudBackup,
     setCloudBackup,
     runCloudBackup,

@@ -54,7 +54,7 @@ export function Onboarding({ app, onDone }: { app: ReturnType<typeof useApp>; on
     <div class="flex items-center justify-center h-full" style={{ background: 'var(--gradient-surface)' }}>
       <div class="card" style={{ width: '460px' }}>
         <div class="flex items-center gap-2 mb-4">
-          <div style={{ width: '30px', height: '30px', 'border-radius': '8px', background: 'var(--gradient-primary)' }}></div>
+          <img src="/jotly-logo.png" alt="" width="34" height="34" style={{ 'border-radius': '8px' }} />
           <span style={{ 'font-weight': 700, 'font-size': '20px', 'letter-spacing': '-0.01em' }}>{t('app.name')}</span>
           <span class="badge" style={{ 'margin-left': 'auto' }}>{step() + 1} / 3</span>
         </div>

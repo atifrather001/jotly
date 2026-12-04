@@ -2296,3 +2296,93 @@ pub fn list_cloud_snapshots(state: State<'_, AppState>) -> Result<Vec<crate::clo
 pub fn restore_cloud_snapshot(state: State<'_, AppState>, path: String) -> Result<(), String> {
     crate::cloud_backup::restore(&data_dir(&state)?, std::path::Path::new(&path))
 }
+
+// ── About ───────────────────────────────────────────────────────────────────
+
+#[derive(serde::Serialize)]
+pub struct AppInfo {
+    pub name: String,
+    pub version: String,
+    pub tauri: String,
+    pub webview: String,
+    pub os: String,
+    pub arch: String,
+}
+
+#[cfg(windows)]
+fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+}
+#[cfg(not(windows))]
+fn hidden(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    cmd
+}
+
+fn os_description() -> String {
+    let out = |prog: &str, args: &[&str]| {
+        hidden(&mut std::process::Command::new(prog).args(args))
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    match std::env::consts::OS {
+        // "Microsoft Windows [Version 10.0.26100.1234]" -> "Windows 10.0.26100.1234"
+        "windows" => out("cmd", &["/C", "ver"])
+            .and_then(|v| v.split("Version ").nth(1).map(|x| format!("Windows {}", x.trim_end_matches(']'))))
+            .unwrap_or_else(|| "Windows".into()),
+        "macos" => out("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")).unwrap_or_else(|| "macOS".into()),
+        _ => std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|s| s.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())))
+            .unwrap_or_else(|| "Linux".into()),
+    }
+}
+
+#[tauri::command]
+pub fn app_info(app: tauri::AppHandle) -> AppInfo {
+    let pkg = app.package_info();
+    AppInfo {
+        name: pkg.name.clone(),
+        version: pkg.version.to_string(),
+        tauri: tauri::VERSION.to_string(),
+        webview: tauri::webview_version().unwrap_or_default(),
+        os: os_description(),
+        arch: std::env::consts::ARCH.to_string(),
+    }
+}
+
+/// Open one of Jotly's own web pages in the default browser. Only https links
+/// to the project are allowed, so the webview can't launch arbitrary programs.
+#[tauri::command]
+pub fn open_project_url(url: String) -> Result<(), String> {
+    const ALLOWED: &[&str] = &["https://github.com/atifrather001/jotly", "https://nexasecureai.com"];
+    if !ALLOWED.iter().any(|p| url == *p || url.starts_with(&format!("{p}/"))) || url.chars().any(|c| c.is_whitespace() || c == '"' || c == '&' || c == '^' || c == '|') {
+        return Err("This link can't be opened".into());
+    }
+    let mut cmd = match std::env::consts::OS {
+        "windows" => {
+            let mut c = std::process::Command::new("rundll32");
+            c.args(["url.dll,FileProtocolHandler", &url]);
+            c
+        }
+        "macos" => {
+            let mut c = std::process::Command::new("open");
+            c.arg(&url);
+            c
+        }
+        _ => {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(&url);
+            c
+        }
+    };
+    hidden(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Third-party license inventory shipped with the app.
+#[tauri::command]
+pub fn third_party_licenses() -> &'static str {
+    include_str!("../../../../THIRD_PARTY_LICENSES.md")
+}

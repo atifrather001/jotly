@@ -463,3 +463,32 @@ kbd {
 :root.theme-light .sidebar { background: var(--surface-2); }
 :root.theme-light .menu, :root.theme-light .dialog, :root.theme-light .toast { box-shadow: 0 10px 30px rgba(18,23,33,.12); }
 :root.theme-light .dialog-overlay { background: rgba(18,23,33,.25); }
+
+/* About window */
+.about-overlay { align-items: center; padding-top: 0; }
+.about {
+  width: min(560px, 94vw); max-height: 92vh; display: flex; flex-direction: column;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.5); outline: none; overflow: hidden;
+}
+.about-titlebar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: var(--fs-ui-default); }
+.about-titlebar img { border-radius: 4px; }
+.about-titlebar span { flex: 1; }
+.about-body { padding: 24px 32px 20px; overflow: auto; text-align: center; }
+.about-logo { display: block; margin: 0 auto 12px; border-radius: 26px; filter: drop-shadow(0 8px 24px rgba(124, 77, 255, .35)); }
+.about-name { font-size: 26px; font-weight: 700; margin: 0; }
+.about-version { color: var(--fg-muted); margin-top: 2px; }
+.about-by { color: var(--accent-text); font-weight: 600; margin-top: 18px; }
+.about-desc { color: var(--fg-muted); line-height: 1.55; margin: 10px 0 18px; }
+.about-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.about-btn { justify-content: center; gap: 8px; padding: 10px; border: 1px solid var(--border); }
+.about-info {
+  text-align: left; margin-top: 18px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg); font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; line-height: 1.7; white-space: pre-wrap; color: var(--fg-muted);
+}
+.about-copy { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--fg-muted); background: none; border: 0; cursor: pointer; font: inherit; }
+.about-copy:hover { color: var(--fg); }
+.about-copy svg { width: 15px; height: 15px; }
+.about-footer { margin-top: 18px; color: var(--fg-muted); font-size: var(--fs-caption, 12px); line-height: 1.8; }
+.about-footer a { color: var(--accent-text); }
+.about-licenses { text-align: left; white-space: pre-wrap; font-size: 12px; max-height: 60vh; overflow: auto; background: var(--bg); padding: 12px; border-radius: 8px; border: 1px solid var(--border); }

@@ -2,6 +2,7 @@ import { createSignal, For, Show, onMount } from 'solid-js';
 import type { App } from '../stores/app';
 import { errorMessage, isTauri } from '../lib/api';
 import type { CloudBackupConfig } from '../stores/app';
+import { getHashtagMode, setHashtagMode, type HashtagMode } from '../lib/markdown';
 
 export function SettingsView(props: { app: App }) {
   const app = props.app;
@@ -9,6 +10,7 @@ export function SettingsView(props: { app: App }) {
   const [hash, setHash] = createSignal('');
   const [msg, setMsg] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const [hashMode, setHashMode] = createSignal<HashtagMode>(getHashtagMode());
   const [pass, setPass] = createSignal('');
   const [ai, setAi] = createSignal<{ enabled: boolean; base_url: string; model: string; features: Record<string, boolean>; max_context_bytes: number } | null>(null);
 
@@ -208,6 +210,23 @@ export function SettingsView(props: { app: App }) {
         <div class="text-sm text-fg-muted">Import, export, backups and library info.</div>
       </header>
 
+      <section class="card mb-4">
+        <div class="flex items-center justify-between mb-2">
+          <div class="font-medium text-sm">Hashtags</div>
+          <button class="btn btn-sm btn-ghost" onClick={() => app.openAbout()}>About Jotly</button>
+        </div>
+        <label class="flex items-center gap-2 text-sm">
+          Turn #words into tags
+          <select class="input" style={{ width: '260px' }} value={hashMode()} onChange={(e) => { const m = e.currentTarget.value as HashtagMode; setHashtagMode(m); setHashMode(m); app.toast('Hashtag setting saved', 'success'); }}>
+            <option value="firstLine">Only in the line under the title</option>
+            <option value="anywhere">Anywhere in the note</option>
+            <option value="off">Never</option>
+          </select>
+        </label>
+        <div class="text-caption text-fg-muted mt-2">
+          With the default, type tags like <code>#work #ideas</code> on the first line under the title. A # anywhere else stays normal text, so Markdown such as <code># Heading</code> or <code>#1</code> is left alone. Code is never tagged.
+        </div>
+      </section>
       <section class="card mb-4">
         <div class="font-medium text-sm mb-2">Appearance</div>
         <div class="flex gap-2">

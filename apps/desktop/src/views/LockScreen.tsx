@@ -30,7 +30,7 @@ export function LockScreen(props: { app: App }) {
     <div class="flex flex-col items-center justify-center h-full" style={{ background: 'var(--bg)' }}>
       <div class="card" style={{ width: '360px' }}>
         <div class="flex items-center gap-2 mb-4">
-          <div style={{ width: '28px', height: '28px', 'border-radius': '6px', background: 'var(--gradient-primary)' }}></div>
+          <img src="/jotly-logo.png" alt="" width="32" height="32" style={{ 'border-radius': '7px' }} />
           <span style={{ 'font-weight': 700, 'font-size': '18px' }}>Jotly</span>
         </div>
         <div class="text-sm text-fg-muted mb-3">Library locked. Enter your passphrase to unlock.</div>

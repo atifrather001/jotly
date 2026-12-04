@@ -59,7 +59,7 @@ fn main() {
 
             let _tray = TrayIconBuilder::with_id("jotly-tray")
                 .icon(app.default_window_icon().unwrap().clone())
-                .icon_as_template(true)
+                .icon_as_template(false)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -161,6 +161,9 @@ fn main() {
             commands::lock_library,
             commands::is_locked,
             commands::set_app_lock,
+            commands::app_info,
+            commands::open_project_url,
+            commands::third_party_licenses,
             commands::get_cloud_backup,
             commands::set_cloud_backup,
             commands::run_cloud_backup,

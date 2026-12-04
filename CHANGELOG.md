@@ -23,14 +23,31 @@
   Scheduled runs never overwrite an existing backup with an empty library, so
   a fresh install can be pointed at the folder and then restored.
 
+- New NexaSecureAI notebook logo for the app, installer, taskbar, tray,
+  sidebar, lock screen and welcome screens.
+- About Jotly window (click the sidebar logo, or Settings → About Jotly):
+  version, publisher, GitHub / Report issue / Licenses buttons, copyable
+  version info (Jotly, Tauri, WebView, OS) and the third-party license list.
+- Settings → Hashtags: turn #words into tags only on the line under the title
+  (default), anywhere, or never.
+- Ctrl+, opens Settings; Ctrl+1…9 opens notebooks in sidebar order.
+- docs/feature-test-checklist.md: every feature with a step to test it.
+
 ### Fixed
+- A # in the note body (Markdown or text like `#Heading`) was turned into a
+  tag. By default only the first line under the title is read for tags.
+- Removing a tag from its last note left it in the sidebar. Such tags are now
+  deleted, also after Delete forever / Empty trash; unused tags left over from
+  earlier builds are cleaned up once on start.
+- Removing a tag chip now also removes its #hashtag from the text, so the tag
+  doesn't come back on the next save.
 - Cloud backup showed two identical "Use OneDrive" buttons when both a
   personal and a work/school OneDrive exist; buttons now name the account.
 - Markdown export of tables: Tiptap wraps cell text in paragraphs, which broke
   rows across lines. Cells are now single-line and `|` is escaped.
 
 ### Verified
-- `cargo test --workspace` (115 passed), `tsc --noEmit` and `vite build` pass.
+- `cargo test --workspace` (116 passed), `tsc --noEmit` and `vite build` pass.
 - In the running app: hashtags created tags, Markdown paste produced a table
   and checklist, backup wrote to `~/OneDrive/Jotly Backup`, and restoring a
   snapshot brought back a deleted note.

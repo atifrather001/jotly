@@ -199,3 +199,40 @@ export function extractHashtags(text: string, complete: boolean): string[] {
 }
 
 export { HASHTAG_RE };
+
+/**
+ * Where #words turn into tags:
+ * - 'firstLine' (default): only in the first line under the title, so a # in
+ *   the rest of the note stays plain text / Markdown.
+ * - 'anywhere': anywhere in the note (outside code).
+ * - 'off': never.
+ */
+export type HashtagMode = 'firstLine' | 'anywhere' | 'off';
+const HASHTAG_MODE_KEY = 'jotly-hashtag-mode';
+export function getHashtagMode(): HashtagMode {
+  try {
+    const v = localStorage.getItem(HASHTAG_MODE_KEY);
+    if (v === 'anywhere' || v === 'off' || v === 'firstLine') return v;
+  } catch { /* no storage */ }
+  return 'firstLine';
+}
+export function setHashtagMode(mode: HashtagMode) {
+  try { localStorage.setItem(HASHTAG_MODE_KEY, mode); } catch { /* no storage */ }
+}
+
+/** Text of the note's first block when it is a paragraph (the "tag line"). */
+export function tagLineText(html: string): string {
+  if (!html) return '';
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const first = doc.body.firstElementChild;
+  if (!first || first.tagName !== 'P') return '';
+  // When the writer has moved on to a later line, the last tag is finished.
+  return (first.textContent ?? '') + (first.nextElementSibling ? ' ' : '');
+}
+
+/** The text hashtags are read from for the current mode ('' when off). */
+export function hashtagSource(html: string, text: string, mode: HashtagMode = getHashtagMode()): string {
+  if (mode === 'off') return '';
+  if (mode === 'firstLine') return tagLineText(html);
+  return text;
+}

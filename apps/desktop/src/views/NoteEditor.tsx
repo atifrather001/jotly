@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
 import type { App, NoteVersion } from '../stores/app';
 import { RichEditor } from '../components/Editor';
+import type { Editor as TiptapEditor } from '@tiptap/core';
 import { Dropdown } from '../components/Overlays';
 import { AttachmentPanel } from '../components/AttachmentPanel';
 import { AudioRecorder } from '../components/AudioRecorder';
@@ -10,7 +11,7 @@ import { PresenceBar } from '../components/PresenceBar';
 import { CommentsPanel } from '../components/CommentsPanel';
 import { AiPanel } from '../components/AiPanel';
 import { errorMessage } from '../lib/api';
-import { extractHashtags } from '../lib/markdown';
+import { extractHashtags, hashtagSource } from '../lib/markdown';
 import { htmlToText } from '../lib/html';
 import {
   IconBook, IconChevron, IconCopy, IconDownload, IconHistory, IconLock, IconMessage, IconMore,
@@ -84,12 +85,13 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
     pendingHtml = null;
     titleDirty = false;
     await app.saveNoteContent(id, title(), html, text);
-    lastText = text;
-    void syncHashtags(text, false);
+    lastText = hashtagSource(html, text);
+    void syncHashtags(lastText, false);
     changedSinceSnapshot = true;
     if (Date.now() - lastSnapshot > SNAPSHOT_EVERY_MS) await snapshot();
   }
-  // #hashtags in the body become tags. Tags that came from a hashtag are removed
+  // #hashtags become tags (by default only in the first line under the title;
+  // see HashtagMode). Tags that came from a hashtag are removed
   // again when the hashtag is deleted from the text; tags added by hand stay.
   let lastText: string | null = null;
   let hashtagNames: Set<string> | null = null; // lowercased, as of the last full sync
@@ -122,12 +124,41 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
   createEffect(() => {
     const c = content();
     if (!c || c.encrypted || lastText !== null) return;
-    lastText = htmlToText(c.html);
+    lastText = hashtagSource(c.html, htmlToText(c.html));
     if (lastText.includes('#')) void syncHashtags(lastText, true);
   });
+  // Removing a tag chip also removes its #hashtag from the note text, so the
+  // tag doesn't come straight back on the next save.
+  let editorInstance: TiptapEditor | undefined;
+  function removeTag(tagId: string, name: string) {
+    const ed = editorInstance;
+    const key = name.toLowerCase();
+    if (ed && !ed.isDestroyed) {
+      const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(^|[\\s([{,;])#${esc}(?=$|[\\s)\\]},;:.!?])`, 'giu');
+      const ranges: [number, number][] = [];
+      ed.state.doc.descendants((node, pos, parent) => {
+        if (!node.isText || !node.text) return;
+        if (parent?.type.name === 'codeBlock' || node.marks.some((m) => m.type.name === 'code')) return;
+        for (const m of node.text.matchAll(re)) {
+          const from = pos + (m.index ?? 0) + m[1].length;
+          let to = from + name.length + 1;
+          if (node.text[to - pos] === ' ') to += 1; // drop one following space
+          ranges.push([from, to]);
+        }
+      });
+      if (ranges.length) {
+        const tr = ed.state.tr;
+        for (const [from, to] of ranges.reverse()) tr.delete(from, to);
+        ed.view.dispatch(tr);
+      }
+    }
+    hashtagNames?.delete(key);
+    void app.setNoteTags(id, app.noteTagIds(id).filter((x) => x !== tagId));
+  }
   function fullHashtagSync() {
-    const text = lastText ?? pendingText;
-    if (text) void syncHashtags(text, true);
+    const text = lastText ?? (pendingHtml !== null ? hashtagSource(pendingHtml, pendingText) : null);
+    if (text !== null) void syncHashtags(text, true);
   }
 
   async function snapshot() {
@@ -265,7 +296,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
               {(t) => (
                 <span class="chip">
                   <IconTag size={11} /> {t!.name}
-                  <button aria-label={`Remove tag ${t!.name}`} onClick={() => app.setNoteTags(id, app.noteTagIds(id).filter((x) => x !== t!.id))}>
+                  <button aria-label={`Remove tag ${t!.name}`} onClick={() => removeTag(t!.id, t!.name)}>
                     <IconX size={11} />
                   </button>
                 </span>
@@ -392,6 +423,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
                 requestLink={(cur) => app.promptText('Link', { value: cur, placeholder: 'https://example.com', message: 'Leave empty to remove the link.', confirmLabel: 'Apply' }).then((v) => (v === null && cur ? null : v ?? null))}
                 onError={(m) => app.toast(m, 'error')}
                 onBlur={() => void flush().then(fullHashtagSync)}
+                onReady={(e) => { editorInstance = e; }}
                 header={
                   <>
                     <input

@@ -3,7 +3,7 @@ import { Editor as TiptapEditor, Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { HASHTAG_RE, looksLikeMarkdown, markdownToHtml } from '../lib/markdown';
+import { HASHTAG_RE, getHashtagMode, looksLikeMarkdown, markdownToHtml } from '../lib/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { TaskList } from '@tiptap/extension-task-list';
 import { TaskItem } from '@tiptap/extension-task-item';
@@ -41,7 +41,12 @@ function normalizeHtml(html: string): string {
 /** Highlights #hashtags in the text (they become tags when the note is saved). */
 function hashtagDecorations(doc: PMNode): DecorationSet {
   const decos: Decoration[] = [];
+  const mode = getHashtagMode();
+  if (mode === 'off') return DecorationSet.empty;
+  const first = doc.firstChild;
+  const firstEnd = first && first.type.name === 'paragraph' ? first.nodeSize : -1;
   doc.descendants((node, pos, parent) => {
+    if (mode === 'firstLine' && pos >= firstEnd) return false;
     if (!node.isText || !node.text) return;
     if (parent?.type.name === 'codeBlock' || node.marks.some((m) => m.type.name === 'code' || m.type.name === 'link')) return;
     for (const m of node.text.matchAll(HASHTAG_RE)) {
