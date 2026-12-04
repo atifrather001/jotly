@@ -24,6 +24,8 @@
   a fresh install can be pointed at the folder and then restored.
 
 ### Fixed
+- Cloud backup showed two identical "Use OneDrive" buttons when both a
+  personal and a work/school OneDrive exist; buttons now name the account.
 - Markdown export of tables: Tiptap wraps cell text in paragraphs, which broke
   rows across lines. Cells are now single-line and `|` is escaped.
 

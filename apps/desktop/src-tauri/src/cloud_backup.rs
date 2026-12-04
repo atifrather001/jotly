@@ -81,11 +81,29 @@ pub fn save_config(data_dir: &Path, cfg: &CloudBackupConfig) -> Result<(), Strin
 }
 
 /// Well-known cloud sync folders that exist on this computer.
+/// Button label for a detected folder. OneDrive work/school folders are named
+/// "OneDrive - <Organization>", so show the organization to tell accounts apart.
+fn folder_label(kind: &str, p: &Path) -> String {
+    let leaf = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if kind.starts_with("OneDrive") {
+        if let Some(org) = leaf.strip_prefix("OneDrive - ") {
+            return format!("OneDrive ({org})");
+        }
+        if leaf == "OneDrive" {
+            return "OneDrive (personal)".into();
+        }
+    }
+    kind.to_string()
+}
+
 pub fn detect_folders() -> Vec<CloudFolder> {
     let mut out = Vec::new();
     let mut push = |name: &str, p: PathBuf| {
-        if p.is_dir() && !out.iter().any(|f: &CloudFolder| f.path == p.display().to_string()) {
-            out.push(CloudFolder { name: name.to_string(), path: p.display().to_string() });
+        let path = p.display().to_string();
+        // Windows paths are case-insensitive and env vars may add a trailing slash.
+        let key = |s: &str| s.trim_end_matches(['\\', '/']).to_lowercase();
+        if p.is_dir() && !out.iter().any(|f: &CloudFolder| key(&f.path) == key(&path)) {
+            out.push(CloudFolder { name: folder_label(name, &p), path });
         }
     };
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
@@ -432,6 +450,14 @@ pub fn spawn(data_dir: PathBuf) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn onedrive_labels_show_account() {
+        use std::path::Path;
+        assert_eq!(super::folder_label("OneDrive", Path::new("C:/Users/a/OneDrive - NexaSecure Cloud & AI")), "OneDrive (NexaSecure Cloud & AI)");
+        assert_eq!(super::folder_label("OneDrive (work)", Path::new("C:/Users/a/OneDrive")), "OneDrive (personal)");
+        assert_eq!(super::folder_label("Dropbox", Path::new("C:/Users/a/Dropbox")), "Dropbox");
+    }
+
     use super::*;
 
     #[test]
