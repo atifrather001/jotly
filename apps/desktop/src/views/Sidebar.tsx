@@ -23,7 +23,7 @@ export function Sidebar(props: { app: App }) {
   });
 
   async function newNotebook() {
-    const name = await app.promptText('New notebook', { placeholder: 'Notebook name', confirmLabel: 'Create' });
+    const name = await app.promptText('New notebook', { placeholder: 'Notebook name', message: 'Saved in your Jotly library on this computer, and copied to your backup folder (for example OneDrive) when cloud backup is on.', confirmLabel: 'Create' });
     if (!name) return;
     const nb = await app.createNotebook(name);
     app.openFilter({ kind: 'notebook', id: nb.id });

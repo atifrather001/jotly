@@ -323,7 +323,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
                   class="menu-item"
                   onClick={async () => {
                     close();
-                    const name = await app.promptText('New notebook', { placeholder: 'Notebook name', confirmLabel: 'Create and move' });
+                    const name = await app.promptText('New notebook', { placeholder: 'Notebook name', message: 'Saved in your Jotly library on this computer, and copied to your backup folder (for example OneDrive) when cloud backup is on.', confirmLabel: 'Create and move' });
                     if (!name) return;
                     const nb = await app.createNotebook(name);
                     await flush();

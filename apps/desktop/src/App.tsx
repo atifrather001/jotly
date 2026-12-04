@@ -28,6 +28,17 @@ export function App() {
     setLocale('en');
     app.loadAll();
     app.loadTemplates();
+    // Another computer saved newer notes to the shared backup folder?
+    window.setTimeout(() => {
+      app.cloudBackupStatus().then((st) => {
+        if (st.newer_from) {
+          app.toast(`Newer notes from ${st.newer_from.device_name} are in your backup folder (${new Date(st.newer_from.at).toLocaleString()}).`, 'info', {
+            label: 'Review',
+            run: () => app.setView('settings'),
+          });
+        }
+      }).catch(() => {});
+    }, 1500);
     app.refreshLockStatus().catch(() => {});
     const activity = () => app.touchActivity();
     const actTimer = window.setInterval(() => app.checkAutoLock().catch(() => {}), 30_000);

@@ -59,6 +59,7 @@ export function SettingsView(props: { app: App }) {
   const [cloud, setCloud] = createSignal<CloudBackupConfig | null>(null);
   const [cloudFolders, setCloudFolders] = createSignal<{ name: string; path: string }[]>([]);
   const [snapshots, setSnapshots] = createSignal<{ path: string; modified: string; size: number }[]>([]);
+  const [cloudStatus, setCloudStatus] = createSignal<{ newer_from: { device_name: string; at: string } | null } | null>(null);
   const [folderInput, setFolderInput] = createSignal('');
 
   async function loadCloud() {
@@ -66,6 +67,7 @@ export function SettingsView(props: { app: App }) {
     try {
       const cfg = await app.getCloudBackup();
       setCloud(cfg);
+      setCloudStatus(await app.cloudBackupStatus());
       setFolderInput(cfg.folder ?? '');
       setCloudFolders(await app.detectCloudFolders());
       setSnapshots(await app.listCloudSnapshots());
@@ -86,14 +88,27 @@ export function SettingsView(props: { app: App }) {
     }
   }
 
-  async function backupNow() {
+  async function backupNow(force = false) {
     setBusy(true);
     try {
-      const r = await app.runCloudBackup();
+      const r = await app.runCloudBackup(force);
       app.toast(`Backed up ${r.notes} notes`, 'success');
       await loadCloud();
     } catch (e) {
-      setMsg(errorMessage(e));
+      const m = errorMessage(e);
+      if (m.includes('OTHER_DEVICE:')) {
+        const [who, at] = m.slice(m.indexOf('OTHER_DEVICE:') + 13).split('|');
+        setBusy(false);
+        const ok = await app.confirmAction('Replace the notes from ' + who + '?', {
+          message: `${who} saved newer notes to this folder (${new Date(at).toLocaleString()}). Backing up now replaces them with this computer's notes. Their copy stays in the history folder. To keep their notes instead, press Cancel and use "Restore latest".`,
+          confirmLabel: 'Back up anyway',
+          danger: true,
+        });
+        if (ok) await backupNow(true);
+        else await loadCloud();
+        return;
+      }
+      setMsg(m);
       await loadCloud();
     } finally {
       setBusy(false);
@@ -111,6 +126,7 @@ export function SettingsView(props: { app: App }) {
       await app.restoreCloudSnapshot(path);
       app.toast('Library restored', 'success');
       await refresh();
+      await loadCloud();
     } catch (e) {
       setMsg(errorMessage(e));
     }
@@ -346,7 +362,7 @@ export function SettingsView(props: { app: App }) {
         <div class="flex items-center justify-between mb-2">
           <div class="font-medium text-sm">Cloud backup</div>
           <Show when={cloud()?.folder}>
-            <button class="btn btn-sm btn-primary" onClick={backupNow} disabled={busy()}>Back up now</button>
+            <button class="btn btn-sm btn-primary" onClick={() => backupNow()} disabled={busy()}>Back up now</button>
           </Show>
         </div>
         <Show when={isTauri()} fallback={<div class="text-caption text-fg-muted">Demo mode: cloud backup needs the desktop app.</div>}>
@@ -380,6 +396,10 @@ export function SettingsView(props: { app: App }) {
                 <option value="15">15 minutes</option>
                 <option value="30">30 minutes</option>
                 <option value="60">1 hour</option>
+                <option value="120">2 hours</option>
+                <option value="360">6 hours</option>
+                <option value="600">10 hours</option>
+                <option value="1440">24 hours</option>
               </select>
             </label>
             <label class="flex items-center gap-2">
@@ -393,7 +413,18 @@ export function SettingsView(props: { app: App }) {
               {' · '}Last backup: {cloud()?.last_run ? new Date(cloud()!.last_run!).toLocaleString() : 'not yet'}
             </div>
           </Show>
-          <Show when={cloud()?.last_error}>
+          <Show when={cloudStatus()?.newer_from}>
+            {(nf) => (
+              <div class="card mb-2" style={{ 'border-color': 'var(--accent-text)', padding: '10px 12px' }}>
+                <div class="text-sm mb-2">
+                  <strong>{nf().device_name}</strong> saved newer notes to this folder on {new Date(nf().at).toLocaleString()}.
+                  Restore them to continue where you left off. This computer's current notes are kept as a local backup first.
+                </div>
+                <button class="btn btn-sm btn-primary" disabled={!snapshots().length} onClick={() => snapshots()[0] && restoreSnapshot(snapshots()[0].path)}>Restore latest</button>
+              </div>
+            )}
+          </Show>
+          <Show when={cloud()?.last_error && !cloudStatus()?.newer_from}>
             <div class="text-caption mb-1" style={{ color: 'var(--danger, #c0392b)' }}>Last error: {cloud()?.last_error}</div>
           </Show>
           <Show when={snapshots().length > 0}>
@@ -411,7 +442,7 @@ export function SettingsView(props: { app: App }) {
             </ul>
           </Show>
           <div class="text-caption text-fg-muted mt-2">
-            Your live library stays on this computer; only snapshots go to the cloud folder. Encrypted notes stay encrypted in snapshots and are left out of the Markdown copies. To move to another PC, install Jotly there, point it at the same folder and press Restore.
+            Your live library stays on this computer; snapshots go to the cloud folder on your schedule and whenever you quit Jotly. Encrypted notes stay encrypted in snapshots and are left out of the Markdown copies. To use another Windows PC or Mac, install Jotly there, point it at the same folder and press Restore latest. Use one computer at a time: Jotly won't let one computer overwrite newer notes from another without asking.
           </div>
         </Show>
       </section>

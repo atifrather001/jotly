@@ -113,9 +113,14 @@ report.
 - [ ] 12.1 Settings → Backups → Create backup adds a row (local copy on this PC).
 - [ ] 12.2 Cloud backup: Use OneDrive (or iCloud Drive, Google Drive, Dropbox, or a typed path) → Back up now.
 - [ ] 12.3 The `Jotly Backup` folder in OneDrive contains `jotly-library.db`, `history\` and `Markdown\`.
-- [ ] 12.4 Interval (5/15/30/60 minutes) backs up on its own after you edit a note.
+- [ ] 12.4 Interval (5/15/30 minutes, 1/2/6/10/24 hours) backs up on its own after you edit a note; the interval counts from the last backup even if Jotly was closed in between.
+- [ ] 12.4a Quitting Jotly (tray → Quit) backs up any changes since the last backup.
 - [ ] 12.5 Restore a snapshot brings back notes deleted since then; a `pre-restore` copy is saved first.
 - [ ] 12.6 A wrong folder path shows a clear error.
+- [ ] 12.7 Second computer: install Jotly, choose the same OneDrive folder. Settings shows "<other computer> saved newer notes…" with Restore latest; after restoring, all notes and notebooks appear.
+- [ ] 12.8 While another computer's newer notes haven't been restored, automatic backups from this computer are skipped; Back up now asks before replacing them.
+- [ ] 12.9 Opening Jotly when the other computer has backed up since shows a "Newer notes from …" message with Review.
+- [ ] 12.10 The New notebook dialog explains where notebooks are saved.
 
 ## 13. Sharing and comments
 

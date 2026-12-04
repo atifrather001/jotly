@@ -2297,8 +2297,14 @@ pub fn set_cloud_backup(
 }
 
 #[tauri::command]
-pub fn run_cloud_backup(state: State<'_, AppState>) -> Result<crate::cloud_backup::CloudBackupResult, String> {
-    crate::cloud_backup::run(&data_dir(&state)?)
+pub fn run_cloud_backup(state: State<'_, AppState>, force: Option<bool>) -> Result<crate::cloud_backup::CloudBackupResult, String> {
+    crate::cloud_backup::run(&data_dir(&state)?, force.unwrap_or(false))
+}
+
+/// Whether another computer saved newer notes to the backup folder.
+#[tauri::command]
+pub fn cloud_backup_status(state: State<'_, AppState>) -> Result<crate::cloud_backup::CloudStatus, String> {
+    Ok(crate::cloud_backup::status(&data_dir(&state)?))
 }
 
 #[tauri::command]

@@ -177,6 +177,7 @@ fn main() {
             commands::detect_cloud_folders,
             commands::list_cloud_snapshots,
             commands::restore_cloud_snapshot,
+            commands::cloud_backup_status,
             commands::touch_activity,
             commands::check_auto_lock,
             commands::set_auto_lock,
@@ -201,6 +202,15 @@ fn main() {
             commands::ai_apply_tags,
             commands::ai_apply_action_items,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Jotly application");
+        .build(tauri::generate_context!())
+        .expect("error while running Jotly application")
+        .run(|app, event| {
+            // Back up to the cloud folder on quit if anything changed, so a long
+            // interval (e.g. every 10 hours) never loses the last session.
+            if let tauri::RunEvent::Exit = event {
+                if let Ok(dir) = app.path().app_data_dir() {
+                    cloud_backup::backup_if_changed(&dir);
+                }
+            }
+        });
 }

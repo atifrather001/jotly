@@ -233,7 +233,7 @@ function useApp() {
   function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) {
     const id = ++toastSeq;
     setToasts((t) => [...t, { id, kind, text, action }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : action ? 6000 : 3500);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : action ? 10000 : 3500);
   }
   function dismissToast(id: number) {
     setToasts((t) => t.filter((x) => x.id !== id));
@@ -940,8 +940,11 @@ function useApp() {
   async function setCloudBackup(folder: string | null, intervalMinutes: number, includeMarkdown: boolean) {
     return (await invoke('set_cloud_backup', { folder, intervalMinutes, includeMarkdown })) as CloudBackupConfig;
   }
-  async function runCloudBackup() {
-    return (await invoke('run_cloud_backup')) as { path: string; notes: number; markdown_files: number; at: string };
+  async function cloudBackupStatus() {
+    return (await invoke('cloud_backup_status')) as { newer_from: { device_name: string; at: string } | null; this_device: string };
+  }
+  async function runCloudBackup(force = false) {
+    return (await invoke('run_cloud_backup', { force })) as { path: string; notes: number; markdown_files: number; at: string };
   }
   async function detectCloudFolders() {
     return (await invoke('detect_cloud_folders')) as { name: string; path: string }[];
@@ -1257,6 +1260,7 @@ function useApp() {
     getCloudBackup,
     setCloudBackup,
     runCloudBackup,
+    cloudBackupStatus,
     detectCloudFolders,
     listCloudSnapshots,
     restoreCloudSnapshot,

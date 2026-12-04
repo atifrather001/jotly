@@ -8,6 +8,11 @@
 //!   - `history/`          the last few dated snapshots
 //!   - `Markdown/<Notebook>/<Title>.md`  readable copies of every unencrypted note
 //!   - `library.salt` / `library.verify` so encrypted notes can be opened after a restore
+//!   - `device.json`       which computer wrote the latest snapshot, and when
+//!
+//! Several computers can share one folder: a computer only overwrites the
+//! snapshot if it wrote it last or has restored the newer one, so one
+//! computer never silently replaces notes written on another.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -30,6 +35,100 @@ pub struct CloudBackupConfig {
     pub last_run: Option<String>,
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Library fingerprint at the last successful backup (skip unchanged runs).
+    #[serde(default)]
+    pub last_fingerprint: Option<String>,
+    /// `at` of another computer's snapshot we restored (we're caught up with it).
+    #[serde(default)]
+    pub remote_seen: Option<String>,
+}
+
+/// Contents of `Jotly Backup/device.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceStamp {
+    pub device_id: String,
+    pub device_name: String,
+    pub at: String,
+}
+
+/// Status of the backup folder as seen from this computer.
+#[derive(Debug, Clone, Serialize)]
+pub struct CloudStatus {
+    /// Set when another computer wrote a snapshot this one hasn't restored.
+    pub newer_from: Option<DeviceStamp>,
+    pub this_device: String,
+}
+
+/// Error prefix the UI recognises to offer "Restore" or "Overwrite".
+pub const OTHER_DEVICE_ERR: &str = "OTHER_DEVICE:";
+
+/// Stable id for this computer's Jotly install (stored in the data folder).
+pub fn device_id(data_dir: &Path) -> String {
+    let p = data_dir.join("device-id");
+    if let Ok(s) = std::fs::read_to_string(&p) {
+        let s = s.trim().to_string();
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    let id = uuid::Uuid::now_v7().to_string();
+    let _ = std::fs::write(&p, &id);
+    id
+}
+
+/// Human name of this computer (Windows COMPUTERNAME, macOS ComputerName, hostname).
+pub fn device_name() -> String {
+    if let Ok(n) = std::env::var("COMPUTERNAME") {
+        if !n.trim().is_empty() {
+            return n.trim().to_string();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(o) = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output() {
+        let n = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if !n.is_empty() {
+            return n;
+        }
+    }
+    if let Ok(o) = std::process::Command::new("hostname").output() {
+        let n = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if !n.is_empty() {
+            return n;
+        }
+    }
+    "This computer".into()
+}
+
+fn read_stamp(folder: &Path) -> Option<DeviceStamp> {
+    let s = std::fs::read_to_string(folder.join(BACKUP_DIR).join("device.json")).ok()?;
+    serde_json::from_str(&s).ok()
+}
+
+/// Another computer's snapshot that this one hasn't restored yet, if any.
+fn foreign_newer(data_dir: &Path, cfg: &CloudBackupConfig) -> Option<DeviceStamp> {
+    let folder = cfg.folder.as_deref().filter(|f| !f.trim().is_empty())?;
+    let st = match read_stamp(Path::new(folder)) {
+        Some(st) => st,
+        None => {
+            // Snapshot from an older Jotly (no device.json). Only ours if this
+            // computer has backed up or restored with this folder before.
+            let lib = Path::new(folder).join(BACKUP_DIR).join("jotly-library.db");
+            if !lib.exists() || cfg.last_run.is_some() || cfg.remote_seen.is_some() {
+                return None;
+            }
+            let at: chrono::DateTime<chrono::Utc> = std::fs::metadata(&lib).and_then(|m| m.modified()).ok()?.into();
+            DeviceStamp { device_id: String::new(), device_name: "Another computer".into(), at: at.to_rfc3339() }
+        }
+    };
+    if st.device_id == device_id(data_dir) || cfg.remote_seen.as_deref() == Some(st.at.as_str()) {
+        return None;
+    }
+    Some(st)
+}
+
+pub fn status(data_dir: &Path) -> CloudStatus {
+    let cfg = load_config(data_dir);
+    CloudStatus { newer_from: foreign_newer(data_dir, &cfg), this_device: device_name() }
 }
 
 fn default_interval() -> u64 {
@@ -41,7 +140,7 @@ fn default_true() -> bool {
 
 impl Default for CloudBackupConfig {
     fn default() -> Self {
-        Self { folder: None, interval_minutes: default_interval(), include_markdown: true, last_run: None, last_error: None }
+        Self { folder: None, interval_minutes: default_interval(), include_markdown: true, last_run: None, last_error: None, last_fingerprint: None, remote_seen: None }
     }
 }
 
@@ -188,15 +287,35 @@ fn fingerprint(db: &Path) -> Option<String> {
 }
 
 /// Write a backup now. `data_dir` is the app data folder containing jotly.db.
-pub fn run(data_dir: &Path) -> Result<CloudBackupResult, String> {
+/// With `force = false`, refuses (OTHER_DEVICE_ERR) when another computer
+/// wrote a newer snapshot this one hasn't restored.
+pub fn run(data_dir: &Path, force: bool) -> Result<CloudBackupResult, String> {
     let _guard = RUN_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut cfg = load_config(data_dir);
     let folder = cfg.folder.clone().filter(|f| !f.trim().is_empty()).ok_or("Choose a backup folder first")?;
+    if !force {
+        if let Some(st) = foreign_newer(data_dir, &cfg) {
+            let msg = format!("{OTHER_DEVICE_ERR}{}|{}", st.device_name, st.at);
+            cfg.last_error = Some(format!(
+                "Not backed up: {} saved newer notes to this folder. Restore them first, or use Back up now to overwrite.",
+                st.device_name
+            ));
+            let _ = save_config(data_dir, &cfg);
+            return Err(msg);
+        }
+    }
+    let fp = fingerprint(&data_dir.join("jotly.db"));
     let result = run_inner(data_dir, Path::new(&folder), cfg.include_markdown);
     match &result {
         Ok(r) => {
             cfg.last_run = Some(r.at.clone());
             cfg.last_error = None;
+            cfg.last_fingerprint = fp;
+            cfg.remote_seen = None;
+            let stamp = DeviceStamp { device_id: device_id(data_dir), device_name: device_name(), at: r.at.clone() };
+            if let Ok(j) = serde_json::to_string_pretty(&stamp) {
+                let _ = std::fs::write(Path::new(&folder).join(BACKUP_DIR).join("device.json"), j);
+            }
         }
         Err(e) => cfg.last_error = Some(e.clone()),
     }
@@ -371,6 +490,7 @@ pub fn restore(data_dir: &Path, snapshot: &Path) -> Result<(), String> {
     if !snapshot.is_file() {
         return Err("Backup file not found".into());
     }
+    let mut cfg = load_config(data_dir);
     // Validate the snapshot is a Jotly database.
     {
         let c = rusqlite::Connection::open_with_flags(snapshot, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
@@ -402,6 +522,15 @@ pub fn restore(data_dir: &Path, snapshot: &Path) -> Result<(), String> {
             }
         }
     }
+    // We're now caught up with whatever computer wrote the folder's snapshot.
+    if let Some(st) = cfg.folder.as_deref().and_then(|f| read_stamp(Path::new(f))) {
+        cfg.remote_seen = Some(st.at);
+    } else {
+        cfg.remote_seen = Some("legacy".into());
+    }
+    cfg.last_fingerprint = fingerprint(&db);
+    cfg.last_error = None;
+    let _ = save_config(data_dir, &cfg);
     Ok(())
 }
 
@@ -417,29 +546,55 @@ fn would_clobber_with_empty(data_dir: &Path, cfg: &CloudBackupConfig) -> bool {
     c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get::<_, i64>(0)).map(|n| n == 0).unwrap_or(false)
 }
 
-/// Background scheduler: backs up every `interval_minutes` when something changed.
+/// True when an automatic backup should run now.
+fn due(cfg: &CloudBackupConfig, fp: &Option<String>) -> bool {
+    if cfg.folder.as_deref().map(|f| f.trim().is_empty()).unwrap_or(true) || cfg.interval_minutes == 0 {
+        return false;
+    }
+    if fp.is_none() || *fp == cfg.last_fingerprint {
+        return false; // nothing changed since the last backup
+    }
+    match cfg.last_run.as_deref().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()) {
+        Some(t) => (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() >= (cfg.interval_minutes * 60) as i64,
+        None => true,
+    }
+}
+
+/// Back up once if anything changed since the last backup (used when the app
+/// quits, so long intervals never lose a session's notes).
+pub fn backup_if_changed(data_dir: &Path) {
+    let cfg = load_config(data_dir);
+    if cfg.folder.as_deref().map(|f| f.trim().is_empty()).unwrap_or(true) || cfg.interval_minutes == 0 {
+        return;
+    }
+    let fp = fingerprint(&data_dir.join("jotly.db"));
+    if fp.is_some() && fp != cfg.last_fingerprint && !would_clobber_with_empty(data_dir, &cfg) {
+        match run(data_dir, false) {
+            Ok(r) => tracing::info!("cloud backup on exit: {} notes", r.notes),
+            Err(e) => tracing::warn!("cloud backup on exit skipped: {e}"),
+        }
+    }
+}
+
+/// Background scheduler: backs up every `interval_minutes` (measured from the
+/// last backup, across restarts) when something changed.
 pub fn spawn(data_dir: PathBuf) {
     std::thread::Builder::new()
         .name("jotly-cloud-backup".into())
         .spawn(move || {
-            let mut last_fp: Option<String> = None;
-            let mut last_run: Option<Instant> = None;
             // First check shortly after start, then once a minute.
             std::thread::sleep(Duration::from_secs(20));
+            let mut last_attempt: Option<Instant> = None;
             loop {
                 let cfg = load_config(&data_dir);
-                if cfg.folder.as_deref().map(|f| !f.trim().is_empty()).unwrap_or(false) && cfg.interval_minutes > 0 {
-                    let due = last_run.map(|t| t.elapsed() >= Duration::from_secs(cfg.interval_minutes * 60)).unwrap_or(true);
-                    if due {
-                        let fp = fingerprint(&data_dir.join("jotly.db"));
-                        if fp.is_some() && fp != last_fp && !would_clobber_with_empty(&data_dir, &cfg) {
-                            match run(&data_dir) {
-                                Ok(r) => tracing::info!("cloud backup written to {} ({} notes)", r.path, r.notes),
-                                Err(e) => tracing::warn!("cloud backup failed: {e}"),
-                            }
-                            last_fp = fp;
-                        }
-                        last_run = Some(Instant::now());
+                let fp = fingerprint(&data_dir.join("jotly.db"));
+                // After a refused run (another computer), retry at most every 10 minutes.
+                let cooled = last_attempt.map(|t| t.elapsed() >= Duration::from_secs(600)).unwrap_or(true);
+                if cooled && due(&cfg, &fp) && !would_clobber_with_empty(&data_dir, &cfg) {
+                    last_attempt = Some(Instant::now());
+                    match run(&data_dir, false) {
+                        Ok(r) => tracing::info!("cloud backup written to {} ({} notes)", r.path, r.notes),
+                        Err(e) => tracing::warn!("cloud backup failed: {e}"),
                     }
                 }
                 std::thread::sleep(Duration::from_secs(60));
@@ -489,7 +644,7 @@ mod tests {
         }
         let cfg = CloudBackupConfig { folder: Some(cloud.display().to_string()), ..Default::default() };
         save_config(&data, &cfg).unwrap();
-        let r = run(&data).unwrap();
+        let r = run(&data, false).unwrap();
         assert_eq!(r.notes, 1);
         assert_eq!(r.markdown_files, 1);
         let md = std::fs::read_to_string(cloud.join("Jotly Backup/Markdown/No notebook/Groceries.md")).unwrap();
@@ -508,6 +663,41 @@ mod tests {
         let conn = jotly_store::open(&db).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn second_computer_cannot_overwrite_until_it_restores() {
+        let tmp = std::env::temp_dir().join(format!("jotly-cloud2-{}", uuid::Uuid::now_v7()));
+        let (a, b, cloud) = (tmp.join("pc-a"), tmp.join("pc-b"), tmp.join("OneDrive"));
+        for d in [&a, &b, &cloud] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for (dir, title) in [(&a, "From A"), (&b, "From B")] {
+            let conn = jotly_store::open(&dir.join("jotly.db")).unwrap();
+            let now = chrono::Utc::now();
+            let note = jotly_core::Note {
+                id: uuid::Uuid::now_v7(), notebook_id: None, title: title.into(),
+                body_ydoc: b"<p>x</p>".to_vec(), body_text: "x".into(), created: now, updated: now,
+                pinned: false, encrypted: false, source_url: None, location: None, deleted_at: None,
+            };
+            jotly_store::NoteRepo::new(&conn).insert(&note).unwrap();
+            let cfg = CloudBackupConfig { folder: Some(cloud.display().to_string()), ..Default::default() };
+            save_config(dir, &cfg).unwrap();
+        }
+        run(&a, false).unwrap();
+        // B has never restored A's snapshot: refused, A's notes are safe.
+        let err = run(&b, false).unwrap_err();
+        assert!(err.starts_with(OTHER_DEVICE_ERR));
+        assert!(status(&b).newer_from.is_some());
+        assert!(status(&a).newer_from.is_none());
+        // After restoring, B may back up; then A is the one that's behind.
+        restore(&b, &cloud.join("Jotly Backup/jotly-library.db")).unwrap();
+        assert!(status(&b).newer_from.is_none());
+        run(&b, false).unwrap();
+        assert!(run(&a, false).unwrap_err().starts_with(OTHER_DEVICE_ERR));
+        // Forcing overwrites.
+        run(&a, true).unwrap();
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

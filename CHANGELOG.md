@@ -14,6 +14,15 @@
 - Quick delete from the note list: hover trash icon, right-click menu and the
   Delete key, with Undo.
 
+### Added
+- Cloud backup intervals of 2, 6, 10 and 24 hours. The interval counts from
+  the last backup across restarts, and Jotly also backs up on quit when
+  anything changed.
+- Two computers can share one backup folder safely: each backup records
+  which computer wrote it (`device.json`). A computer that hasn't restored
+  the other's newer notes won't overwrite them automatically; Settings and a
+  startup message offer "Restore latest", and Back up now asks first.
+
 ### Changed
 - New green and gold notebook-and-quill app icon (window, taskbar/Dock,
   tray, sidebar, About, installers).

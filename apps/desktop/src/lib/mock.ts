@@ -230,6 +230,7 @@ export async function mockInvoke(cmd: string, a: Record<string, any>): Promise<u
       localStorage.setItem('jotly-demo-cloud', JSON.stringify(cfg));
       return cfg;
     }
+    case 'cloud_backup_status': return { newer_from: null, this_device: 'Browser' };
     case 'run_cloud_backup': throw new Error('Cloud backup needs the desktop app');
     case 'detect_cloud_folders': return [];
     case 'list_cloud_snapshots': return [];
