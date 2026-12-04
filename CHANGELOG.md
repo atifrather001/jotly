@@ -14,6 +14,13 @@
 - Quick delete from the note list: hover trash icon, right-click menu and the
   Delete key, with Undo.
 
+### Changed
+- New green and gold notebook-and-quill app icon (window, taskbar/Dock,
+  tray, sidebar, About, installers).
+- The window opens at about 90% of the screen (up to 1680x1050), centred.
+- Note tags always run left to right; in a narrow window they move to their
+  own row under the note toolbar instead of stacking one per line.
+
 ### Fixed
 - Tags added with Add tag or the multi-select Tag button now also appear in
   the note as #hashtags on its first line, so chips and text match.

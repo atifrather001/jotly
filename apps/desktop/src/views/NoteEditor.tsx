@@ -336,7 +336,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
             )}
           </Dropdown>
 
-          <div class="flex items-center" style={{ gap: '6px', 'flex-wrap': 'wrap', flex: '1', 'min-width': '0' }}>
+          <div class="tag-row">
             <For each={noteTags()}>
               {(t) => (
                 <span class="chip tag-chip">

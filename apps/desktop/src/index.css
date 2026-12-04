@@ -551,3 +551,13 @@ kbd {
 .note-list-scroll .note-card { user-select: none; -webkit-user-select: none; }
 .note-list-header { container-type: inline-size; }
 @container (max-width: 330px) { .bulk-btn .lbl { display: none; } .bulk-btn { padding: 0 6px; } }
+
+/* Note tag row: tags run left to right. When the editor pane is too narrow
+   to fit them beside the notebook and the icons, they move to their own
+   full-width line under them instead of stacking one per line. */
+.editor-topbar { container-type: inline-size; row-gap: 6px; }
+.tag-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1 1 0; min-width: 0; }
+@container (max-width: 760px) {
+  .editor-topbar > .tag-row { order: 10; flex: 1 0 100%; }
+  .editor-topbar > .save-state { margin-left: auto; }
+}

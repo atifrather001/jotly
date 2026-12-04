@@ -50,6 +50,19 @@ fn main() {
             state.load_ai_settings();
             app.manage(state);
 
+            // Open wide enough for the three panes and a one-line tag row:
+            // about 90% of the screen, up to 1680x1050, centred.
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(Some(mon)) = win.current_monitor() {
+                    let scale = mon.scale_factor();
+                    let size = mon.size().to_logical::<f64>(scale);
+                    let w = (size.width * 0.9).clamp(900.0, 1680.0);
+                    let h = (size.height * 0.88).clamp(600.0, 1050.0);
+                    let _ = win.set_size(tauri::LogicalSize::new(w, h));
+                    let _ = win.center();
+                }
+            }
+
             // System tray / menu-bar agent.
             let new_note = MenuItem::with_id(app, "new_note", "New note", true, None::<&str>)?;
             let new_task = MenuItem::with_id(app, "new_task", "New task", true, None::<&str>)?;
