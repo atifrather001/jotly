@@ -212,8 +212,8 @@ export function NoteList(props: { app: App }) {
         <div class="bulk-bar" role="toolbar" aria-label="Selected notes">
           <span class="bulk-count">{picked().size} selected</span>
           <div style={{ position: 'relative' }}>
-            <button class="icon-btn" title="Move to notebook" aria-label="Move to notebook" aria-haspopup="menu" onClick={() => setBulkMenu(bulkMenu() === 'move' ? null : 'move')}>
-              <IconBook size={15} />
+            <button class="bulk-btn" title="Move to notebook" aria-label="Move to notebook" aria-haspopup="menu" onClick={() => setBulkMenu(bulkMenu() === 'move' ? null : 'move')}>
+              <IconBook size={14} /> Move
             </button>
             <Show when={bulkMenu() === 'move'}>
               <div class="menu bulk-menu" role="menu">
@@ -225,8 +225,8 @@ export function NoteList(props: { app: App }) {
             </Show>
           </div>
           <div style={{ position: 'relative' }}>
-            <button class="icon-btn" title="Add tag" aria-label="Add tag" aria-haspopup="menu" onClick={() => setBulkMenu(bulkMenu() === 'tag' ? null : 'tag')}>
-              <IconTag size={15} />
+            <button class="bulk-btn" title="Add tag" aria-label="Add tag" aria-haspopup="menu" onClick={() => setBulkMenu(bulkMenu() === 'tag' ? null : 'tag')}>
+              <IconTag size={14} /> Tag
             </button>
             <Show when={bulkMenu() === 'tag'}>
               <div class="menu bulk-menu" role="menu">
@@ -237,14 +237,13 @@ export function NoteList(props: { app: App }) {
               </div>
             </Show>
           </div>
-          <button class="icon-btn" title="Add to / remove from Shortcuts" aria-label="Toggle Shortcuts" onClick={() => void bulkShortcut(targets())}>
-            <IconStar size={15} />
+          <button class="bulk-btn" title="Add to / remove from Shortcuts" aria-label="Toggle Shortcuts" onClick={() => void bulkShortcut(targets())}>
+            <IconStar size={14} /> Star
           </button>
-          <button class="icon-btn" title="Move to trash (Delete)" aria-label="Move selected notes to trash" onClick={() => { const ids = targets(); clearPicked(); void app.trashNotes(ids); }}>
-            <IconTrash size={15} />
+          <button class="bulk-btn" title="Move to trash (Delete)" aria-label="Move selected notes to trash" onClick={() => { const ids = targets(); clearPicked(); void app.trashNotes(ids); }}>
+            <IconTrash size={14} /> Trash
           </button>
-          <span style={{ flex: '1' }} />
-          <button class="btn btn-sm btn-ghost" onClick={clearPicked}>Clear</button>
+          <button class="bulk-btn bulk-clear" title="Clear selection (Esc)" aria-label="Clear selection" onClick={clearPicked}><IconX size={14} /></button>
         </div>
       </Show>
       <div class="note-list-scroll" role="listbox" aria-label="Notes" aria-multiselectable="true" onKeyDown={onKeyDown}>

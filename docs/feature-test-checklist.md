@@ -164,7 +164,7 @@ Find in note (Ctrl+F)
 Select several notes
 - [ ] 16.15 Ctrl-click (⌘-click on Mac) notes to pick several; Shift-click picks a range; Shift+Up/Down extends it.
 - [ ] 16.16 Ctrl+A in the note list picks every note in the list.
-- [ ] 16.17 A bar shows "N selected" with Move to notebook, Add tag (or New tag…), Shortcuts, Move to trash and Clear.
+- [ ] 16.17 A bar shows "N selected" with Move (to a notebook), Tag (pick a tag or New tag…), Star (Shortcuts), Trash and × (clear the selection).
 - [ ] 16.18 Move to trash removes them all; Undo brings them all back.
 - [ ] 16.19 Delete key, the hover trash icon and right-click → Move N notes to trash all act on the whole selection.
 - [ ] 16.20 A plain click, Esc, or switching notebook/tag clears the selection.
