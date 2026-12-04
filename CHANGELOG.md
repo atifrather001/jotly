@@ -15,6 +15,8 @@
   Delete key, with Undo.
 
 ### Fixed
+- Tags added with Add tag or the multi-select Tag button now also appear in
+  the note as #hashtags on its first line, so chips and text match.
 - Tags on a note now have a clear round × on the top-right corner to remove
   them.
 - "Save as template" keeps the note's formatting (headings, lists, tables)

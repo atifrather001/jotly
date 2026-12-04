@@ -11,7 +11,7 @@ import { PresenceBar } from '../components/PresenceBar';
 import { CommentsPanel } from '../components/CommentsPanel';
 import { AiPanel } from '../components/AiPanel';
 import { errorMessage } from '../lib/api';
-import { extractHashtags, hashtagSource } from '../lib/markdown';
+import { HASHTAG_RE, extractHashtags, getHashtagMode, hashtagSource, isHashtagName } from '../lib/markdown';
 import { htmlToText } from '../lib/html';
 import {
   IconBook, IconChevron, IconCopy, IconDownload, IconHistory, IconLock, IconMessage, IconMore,
@@ -155,6 +155,51 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
     }
     hashtagNames?.delete(key);
     void app.setNoteTags(id, app.noteTagIds(id).filter((x) => x !== tagId));
+  }
+  // Tags added from the tag bar (here or from the note list) are written into
+  // the note's tag line as #hashtags, so the chips and the text match. Only
+  // newly added tags are inserted (plus any missing ones when the note
+  // opens); deleting a #hashtag from the text still removes its tag.
+  const [editorReady, setEditorReady] = createSignal(false);
+  let knownTagIds: Set<string> | null = null;
+  createEffect(() => {
+    const ids = app.noteTagIds(id);
+    if (!editorReady()) return;
+    const prev = knownTagIds;
+    knownTagIds = new Set(ids);
+    const added = prev ? ids.filter((x) => !prev.has(x)) : ids;
+    const names = added.map((tid) => app.tags().find((t) => t.id === tid)?.name).filter((n): n is string => !!n);
+    if (names.length) insertHashtags(names);
+  });
+  function insertHashtags(names: string[]) {
+    const ed = editorInstance;
+    if (!ed || ed.isDestroyed || !ed.isEditable || encrypted() || getHashtagMode() === 'off') return;
+    const present = new Set(extractHashtags(hashtagSource(ed.getHTML(), ed.getText()) + ' ', true).map((t) => t.toLowerCase()));
+    const missing = names.filter((n) => isHashtagName(n) && !present.has(n.toLowerCase()));
+    if (!missing.length) return;
+    const add = missing.map((n) => '#' + n).join(' ');
+    const { state } = ed;
+    const first = state.doc.firstChild;
+    const tr = state.tr;
+    // End position of the last #hashtag in the first paragraph (the tag line).
+    let lastEnd = -1;
+    if (first && first.type.name === 'paragraph') {
+      first.descendants((node, pos) => {
+        if (!node.isText || !node.text || node.marks.some((m) => m.type.name === 'code')) return;
+        for (const m of node.text.matchAll(new RegExp(HASHTAG_RE.source, 'gu'))) {
+          lastEnd = 1 + pos + (m.index ?? 0) + m[0].length;
+        }
+      });
+    }
+    if (lastEnd > 0) {
+      tr.insertText(' ' + add, lastEnd);
+    } else if (first && first.type.name === 'paragraph' && first.content.size === 0) {
+      tr.insertText(add, 1);
+    } else {
+      tr.insert(0, state.schema.nodes.paragraph.create(null, state.schema.text(add)));
+    }
+    for (const n of missing) hashtagNames?.add(n.toLowerCase());
+    ed.view.dispatch(tr.setMeta('addToHistory', true));
   }
   function fullHashtagSync() {
     const text = lastText ?? (pendingHtml !== null ? hashtagSource(pendingHtml, pendingText) : null);
@@ -423,7 +468,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
                 requestLink={(cur) => app.promptText('Link', { value: cur, placeholder: 'https://example.com', message: 'Leave empty to remove the link.', confirmLabel: 'Apply' }).then((v) => (v === null && cur ? null : v ?? null))}
                 onError={(m) => app.toast(m, 'error')}
                 onBlur={() => void flush().then(fullHashtagSync)}
-                onReady={(e) => { editorInstance = e; }}
+                onReady={(e) => { editorInstance = e; setEditorReady(true); }}
                 header={
                   <>
                     <input

@@ -200,6 +200,13 @@ export function extractHashtags(text: string, complete: boolean): string[] {
 
 export { HASHTAG_RE };
 
+/** True when `#name` would be read back as this exact tag (no spaces etc.). */
+export function isHashtagName(name: string): boolean {
+  if (!name || name.length > 64 || !/\p{L}/u.test(name)) return false;
+  const found = extractHashtags(` #${name} `, true);
+  return found.length === 1 && found[0] === name;
+}
+
 /**
  * Where #words turn into tags:
  * - 'firstLine' (default): only in the first line under the title, so a # in
