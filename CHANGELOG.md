@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.0] — 2026-12-05 — About window
+
+### Changed
+- On macOS, Jotly → About Jotly in the menu bar now opens Jotly's own About
+  window (app name, version, GitHub / Report issue / Licenses, version info
+  with Copy, credits) instead of the plain system panel. It matches the About
+  window of NexaReel.
+- About window footer now states the license and links to the source.
+- Version info shows Apple Silicon as arm64.
+
+### Added
+- Jotly is now released under the MIT License (`LICENSE`).
+
 ## [0.17.0] — 2026-12-05 — Web clipper pairing
 
 ### Added

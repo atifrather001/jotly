@@ -473,11 +473,10 @@ kbd {
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: 0 24px 60px rgba(0,0,0,.5); outline: none; overflow: hidden;
 }
-.about-titlebar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: var(--fs-ui-default); }
-.about-titlebar img { border-radius: 4px; }
-.about-titlebar span { flex: 1; }
-.about-body { padding: 24px 32px 20px; overflow: auto; text-align: center; }
-.about-logo { display: block; margin: 0 auto 12px; border-radius: 26px; filter: drop-shadow(0 8px 24px rgba(124, 77, 255, .35)); }
+.about-titlebar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 10px 0; font-size: var(--fs-ui-default); }
+.about-titlebar span { flex: 1; font-weight: 600; padding-left: 6px; }
+.about-body { padding: 4px 32px 20px; overflow: auto; text-align: center; }
+.about-logo { display: block; margin: 0 auto 12px; border-radius: 26px; filter: drop-shadow(0 8px 24px rgba(64, 160, 90, .35)); }
 .about-name { font-size: 26px; font-weight: 700; margin: 0; }
 .about-version { color: var(--fg-muted); margin-top: 2px; }
 .about-by { color: var(--accent-text); font-weight: 600; margin-top: 18px; }

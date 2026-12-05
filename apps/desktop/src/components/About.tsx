@@ -30,11 +30,11 @@ export function AboutDialog(props: { app: App }) {
   const versionText = () => {
     const i = info();
     if (!i) return '';
+    const arch = i.arch === 'x86_64' ? 'x64' : i.arch === 'aarch64' ? 'arm64' : i.arch;
     return [
       `Jotly ${i.version}`,
       `Tauri ${i.tauri}${i.webview ? ` · WebView ${i.webview}` : ''}`,
-      `${i.os}${i.arch ? ` (${i.arch === 'x86_64' ? 'x64' : i.arch})` : ''}`,
-      REPO.replace('https://', ''),
+      `${i.os}${arch ? ` (${arch})` : ''}`,
     ].join('\n');
   };
 
@@ -62,8 +62,7 @@ export function AboutDialog(props: { app: App }) {
       <div class="dialog-overlay about-overlay" onMouseDown={(e) => e.target === e.currentTarget && close()} onKeyDown={(e) => e.key === 'Escape' && close()}>
         <div class="about" role="dialog" aria-modal="true" aria-labelledby="about-title" tabIndex={-1} ref={(el) => setTimeout(() => el.focus())}>
           <div class="about-titlebar">
-            <img src="/jotly-logo.png" alt="" width="18" height="18" />
-            <span>{licenses() !== null ? 'Third-party licenses' : 'About Jotly'}</span>
+            <Show when={licenses() !== null}><span>Third-party licenses</span></Show>
             <button class="icon-btn" aria-label="Close" onClick={close}><IconX /></button>
           </div>
           <Show
@@ -94,14 +93,11 @@ export function AboutDialog(props: { app: App }) {
               <button class="about-copy" onClick={copyInfo}><IconCopy /> {copied() ? 'Copied' : 'Copy version info'}</button>
               <div class="about-footer">
                 <div>© 2026 NexaSecure Cloud and AI</div>
-                <div>Made for macOS and Windows. Everything stays on your computer.</div>
                 <div>
-                  Source code: <a href="#" onClick={(e) => { e.preventDefault(); app.openProjectUrl(REPO); }}>github.com/atifrather001/jotly ↗</a>
+                  Free and open source under the MIT License.{' '}
+                  <a href="#" onClick={(e) => { e.preventDefault(); app.openProjectUrl(REPO); }}>Source ↗</a>
                 </div>
-                <div>
-                  Includes Tauri, SolidJS, Tiptap, SQLite and other{' '}
-                  <a href="#" onClick={(e) => { e.preventDefault(); showLicenses(); }}>open-source software</a>.
-                </div>
+                <div>Includes Tauri, SolidJS, Tiptap, SQLite and other open-source software.</div>
               </div>
             </div>
           </Show>

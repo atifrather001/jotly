@@ -18,6 +18,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { Shortcuts } from './components/Shortcuts';
 import { DialogHost, ToastHost } from './components/Overlays';
 import { useApp } from './stores/app';
+import { listen } from '@tauri-apps/api/event';
 import { setLocale } from './i18n';
 
 export function App() {
@@ -41,6 +42,12 @@ export function App() {
       }).catch(() => {});
     }, 1500);
     app.refreshLockStatus().catch(() => {});
+    // macOS app menu → "About Jotly" opens our own About window.
+    let unlistenAbout: (() => void) | undefined;
+    listen('open-about', () => app.openAbout())
+      .then((un) => (unlistenAbout = un))
+      .catch(() => {});
+    onCleanup(() => unlistenAbout?.());
     const activity = () => app.touchActivity();
     const actTimer = window.setInterval(() => app.checkAutoLock().catch(() => {}), 30_000);
     window.addEventListener('keydown', activity, { passive: true });
