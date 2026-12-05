@@ -1,5 +1,5 @@
 import { createMemo, createResource, createSignal, For, Show } from 'solid-js';
-import type { App, FoundSharedNotebook, SharedNotebook } from '../stores/app';
+import type { App, SharedDiscovery, SharedNotebook } from '../stores/app';
 import { errorMessage } from '../lib/api';
 import { IconCloud, IconX } from './Icons';
 
@@ -90,7 +90,7 @@ export function SharedNotebookDialog(props: { app: App }) {
   const [folders] = createResource(() => !!req(), () => app.detectCloudFolders().catch(() => []));
   const [found, { refetch }] = createResource(
     () => (req()?.mode === 'open' ? { extra: lookIn() } : null),
-    (k) => app.discoverSharedNotebooks(k.extra).catch(() => [] as FoundSharedNotebook[]),
+    (k) => app.discoverSharedNotebooks(k.extra).catch((): SharedDiscovery => ({ found: [], searched: [] })),
   );
   const shareId = () => {
     const r = req();
@@ -98,6 +98,10 @@ export function SharedNotebookDialog(props: { app: App }) {
   };
   const notebook = createMemo(() => app.notebooks().find((n) => n.id === shareId()));
   const existing = createMemo(() => app.sharedInfo(shareId() ?? undefined));
+  const list = () => found()?.found ?? [];
+  const unreadable = () => (found()?.searched ?? []).filter((f) => f.error);
+  // Notebooks on this computer that aren't shared yet (to start sharing from here).
+  const unshared = createMemo(() => app.notebooks().filter((n) => !app.sharedInfo(n.id)));
 
   async function share(folder: string) {
     const id = shareId();
@@ -123,6 +127,8 @@ export function SharedNotebookDialog(props: { app: App }) {
       close();
     } catch (e) {
       setError(errorMessage(e));
+      // Show what is in that folder, e.g. several notebooks to pick from.
+      if (folder !== lookIn()) setLookIn(folder);
     } finally {
       setBusy(false);
     }
@@ -181,19 +187,34 @@ export function SharedNotebookDialog(props: { app: App }) {
             </Show>
 
             <Show when={req()?.mode === 'open'}>
-              <div class="text-sm">Notebooks shared from your other computers, found in this computer's cloud folders:</div>
-              <Show when={!found.loading} fallback={<div class="text-sm text-fg-muted">Looking…</div>}>
+              <Show when={!found.loading} fallback={<div class="text-sm text-fg-muted">Looking in your cloud folders…</div>}>
                 <Show
-                  when={(found() ?? []).length > 0}
+                  when={list().length > 0}
                   fallback={
-                    <div class="text-caption text-fg-muted">
-                      None found yet. If you just shared it on another computer, give the cloud service a moment to download the folder, then look again.
-                      Or type the folder's path below.
+                    <div class="card flex flex-col gap-2" style={{ padding: '12px 14px' }}>
+                      <div class="text-sm" style={{ 'font-weight': 600 }}>No shared notebooks yet</div>
+                      <div class="text-sm">
+                        Sharing starts on the computer that has the notes: in Jotly there, point at the notebook in the sidebar and click its cloud icon, then pick your
+                        cloud folder. Once the cloud service has copied the new <code>Jotly</code> folder to this computer, the notebook shows up here.
+                      </div>
+                      <Show when={unshared().length > 0}>
+                        <div class="text-sm">Or share a notebook from this computer:</div>
+                        <div class="flex flex-wrap gap-2">
+                          <For each={unshared()}>
+                            {(nb) => (
+                              <button class="btn btn-sm btn-primary" onClick={() => app.setSharedDialog({ mode: 'share', notebookId: nb.id })}>
+                                <IconCloud size={14} /> Share “{nb.name}”
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
                     </div>
                   }
                 >
+                  <div class="text-sm">Shared notebooks found in this computer's cloud folders:</div>
                   <div class="flex flex-col gap-2">
-                    <For each={found()}>
+                    <For each={list()}>
                       {(f) => (
                         <div class="card flex items-center gap-3" style={{ padding: '8px 12px' }}>
                           <IconCloud size={16} />
@@ -211,9 +232,18 @@ export function SharedNotebookDialog(props: { app: App }) {
                     </For>
                   </div>
                 </Show>
+                <Show when={(found()?.searched ?? []).length > 0}>
+                  <div class="text-caption text-fg-muted">
+                    Looked in: {(found()?.searched ?? []).map((f) => f.name).join(', ')}
+                  </div>
+                </Show>
+                <For each={unreadable()}>
+                  {(f) => <div class="text-caption" style={{ color: 'var(--danger, #c0392b)' }}>{f.name}: {f.error}</div>}
+                </For>
               </Show>
+              <div class="text-caption text-fg-muted">Or type or paste a folder: the notebook's folder, or the cloud folder that holds it.</div>
               <div class="flex gap-2">
-                <input class="input flex-1" placeholder="Folder path, e.g. ~/Library/CloudStorage/OneDrive-Personal/Jotly/Work" value={path()} onInput={(e) => setPath(e.currentTarget.value)} />
+                <input class="input flex-1" placeholder="e.g. ~/Library/CloudStorage/OneDrive-Personal" value={path()} onInput={(e) => setPath(e.currentTarget.value)} />
                 <button class="btn btn-sm btn-ghost" disabled={busy() || !path().trim()} onClick={() => open(path())}>Open folder</button>
                 <button class="btn btn-sm btn-ghost" onClick={() => { if (lookIn() === path()) void refetch(); else setLookIn(path()); }}>Look again</button>
               </div>

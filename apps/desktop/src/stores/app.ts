@@ -58,6 +58,12 @@ export interface FoundSharedNotebook {
   linked: boolean;
 }
 
+export interface SharedDiscovery {
+  found: FoundSharedNotebook[];
+  /** The cloud folders that were searched, with the reason when one couldn't be read. */
+  searched: { name: string; path: string; error: string | null }[];
+}
+
 export interface SyncReport {
   changed_notes: string[];
   notebooks_changed: boolean;
@@ -1003,7 +1009,7 @@ function useApp() {
     await loadSharedNotebooks();
   }
   async function discoverSharedNotebooks(extra?: string) {
-    return (await invoke('folder_sync_discover', { extra: extra ?? null })) as FoundSharedNotebook[];
+    return (await invoke('folder_sync_discover', { extra: extra ?? null })) as SharedDiscovery;
   }
   async function syncNow() {
     const r = (await invoke('folder_sync_now')) as SyncReport;
