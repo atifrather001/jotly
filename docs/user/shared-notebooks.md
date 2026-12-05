@@ -50,9 +50,13 @@ Downloaded"; Google Drive: "Available offline").
 
 - Moving a note out of a shared notebook puts it in the trash on the other
   computers. Deleting a shared notebook only stops syncing it on that computer.
-- Files in the Attachments panel are not shared yet (pictures inside the note
-  are). Encrypted notes sync, but can be decrypted only on a computer that uses
-  the same library passphrase setup.
+- Files in the Attachments panel are shared too. Each file is copied once into
+  the notebook folder (`files/`) and into Jotly's file store on every computer
+  that opens the notebook, so it takes space on each. Files added on two
+  computers at once all end up on both.
+- Encrypted notes sync, but can be decrypted only on the computer where they
+  were encrypted.
 - Don't edit the files inside the shared folder by hand. Each computer writes
-  only to its own `devices/<id>` subfolder, so cloud services never have two
+  only to its own `devices/<id>` subfolder (attachment files are named by
+  their content, so identical copies never conflict), so cloud services never have two
   computers writing the same file.

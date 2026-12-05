@@ -32,7 +32,7 @@ pub mod text;
 use base64::Engine as _;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
@@ -99,6 +99,23 @@ pub struct Fields {
     /// Clock stamp of the latest body edit (the body itself merges as a CRDT).
     #[serde(default)]
     pub edited: String,
+    /// Files in the Attachments panel, by attachment id. Merged as a union;
+    /// a removal is a tombstone that wins.
+    #[serde(default)]
+    pub attachments: BTreeMap<String, AttRec>,
+}
+
+/// An attachment as shared through the folder. The file itself is in
+/// `files/<hash>` (content-addressed, so it never conflicts).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AttRec {
+    pub hash: String,
+    pub mime: String,
+    pub size: u64,
+    pub filename: String,
+    pub created: String,
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 impl Fields {
@@ -112,7 +129,21 @@ impl Fields {
         if f {
             self.edited = o.edited.clone();
         }
-        a || b || c || d || e || f
+        let mut g = false;
+        for (id, rec) in &o.attachments {
+            match self.attachments.get_mut(id) {
+                None => {
+                    self.attachments.insert(id.clone(), rec.clone());
+                    g = true;
+                }
+                Some(mine) if rec.deleted && !mine.deleted => {
+                    mine.deleted = true;
+                    g = true;
+                }
+                _ => {}
+            }
+        }
+        a || b || c || d || e || f || g
     }
     fn max_t(&self) -> &str {
         [
@@ -214,6 +245,21 @@ struct DbSnap {
     pinned: bool,
     trashed: bool,
     tags: Vec<String>,
+    /// Attachment ids in the library, sorted.
+    #[serde(default)]
+    attachments: Vec<String>,
+}
+
+impl DbSnap {
+    /// Same values apart from attachments.
+    fn same_note(&self, o: &DbSnap) -> bool {
+        self.title == o.title
+            && self.body == o.body
+            && self.cipher == o.cipher
+            && self.pinned == o.pinned
+            && self.trashed == o.trashed
+            && self.tags == o.tags
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -330,6 +376,13 @@ fn desired(st: &NoteState) -> DbSnap {
         pinned: st.fields.pinned.v,
         trashed: st.fields.deleted.v.as_deref() == Some("trash"),
         tags,
+        attachments: st
+            .fields
+            .attachments
+            .iter()
+            .filter(|(_, r)| !r.deleted)
+            .map(|(id, _)| id.clone())
+            .collect(),
     }
 }
 
@@ -342,6 +395,8 @@ struct LocalNote {
     snap: DbSnap,
     /// Tag names as spelled in this library (`snap.tags` is lowercased).
     tag_names: Vec<String>,
+    /// Attachments in this library, by id.
+    atts: BTreeMap<String, AttRec>,
 }
 
 fn b64(b: &[u8]) -> String {
@@ -389,6 +444,54 @@ fn read_local_notes(conn: &Connection, only: Option<Uuid>) -> Result<Vec<LocalNo
             if let Ok(id) = Uuid::from_slice(&id) {
                 tags.entry(id).or_default().push(name);
             }
+        }
+    }
+    let mut atts: HashMap<Uuid, BTreeMap<String, AttRec>> = HashMap::new();
+    {
+        let sql = format!(
+            "SELECT id, note_id, hash, mime, size, filename, created FROM attachments WHERE note_id IS NOT NULL{}",
+            if only.is_some() { " AND note_id = ?1" } else { "" }
+        );
+        let mut st = conn.prepare(&sql).map_err(err)?;
+        type ARow = (Vec<u8>, Vec<u8>, String, String, i64, String, String);
+        let map = |r: &rusqlite::Row<'_>| -> rusqlite::Result<ARow> {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        };
+        let rows: Vec<ARow> = match only {
+            Some(id) => st
+                .query_map(params![id.as_bytes()], map)
+                .map_err(err)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(err)?,
+            None => st
+                .query_map([], map)
+                .map_err(err)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(err)?,
+        };
+        for (id, note, hash, mime, size, filename, created) in rows {
+            let (Ok(id), Ok(note)) = (Uuid::from_slice(&id), Uuid::from_slice(&note)) else {
+                continue;
+            };
+            atts.entry(note).or_default().insert(
+                id.to_string(),
+                AttRec {
+                    hash,
+                    mime,
+                    size: size.max(0) as u64,
+                    filename,
+                    created,
+                    deleted: false,
+                },
+            );
         }
     }
     let sql = format!(
@@ -442,6 +545,7 @@ fn read_local_notes(conn: &Connection, only: Option<Uuid>) -> Result<Vec<LocalNo
             .map(|d| d.timestamp_millis())
             .unwrap_or(0);
         let tag_names = sorted_names(tags.remove(&id).unwrap_or_default());
+        let note_atts = atts.remove(&id).unwrap_or_default();
         let snap = DbSnap {
             title,
             body: if encrypted {
@@ -453,6 +557,7 @@ fn read_local_notes(conn: &Connection, only: Option<Uuid>) -> Result<Vec<LocalNo
             pinned,
             trashed: deleted.is_some(),
             tags: lower(&tag_names),
+            attachments: note_atts.keys().cloned().collect(),
         };
         out.push(LocalNote {
             id,
@@ -461,6 +566,7 @@ fn read_local_notes(conn: &Connection, only: Option<Uuid>) -> Result<Vec<LocalNo
             updated_ms,
             snap,
             tag_names,
+            atts: note_atts,
         });
     }
     Ok(out)
@@ -606,6 +712,8 @@ pub fn read_marker(folder: &Path) -> Option<NotebookMarker> {
 /// Sync engine for one Jotly library. Not thread-safe: keep it behind a mutex.
 pub struct Engine {
     db_path: PathBuf,
+    /// This library's attachment store (`jotly_store::BlobStore` root).
+    blob_root: PathBuf,
     state: Connection,
     device_id: String,
     device_name: String,
@@ -622,6 +730,7 @@ impl Engine {
     pub fn open(
         data_dir: &Path,
         db_path: &Path,
+        blob_root: &Path,
         device_id: &str,
         device_name: &str,
     ) -> Result<Self> {
@@ -686,6 +795,7 @@ impl Engine {
         }
         Ok(Self {
             db_path: db_path.to_path_buf(),
+            blob_root: blob_root.to_path_buf(),
             state,
             device_id: device_id.to_string(),
             device_name: device_name.to_string(),
@@ -1488,8 +1598,15 @@ impl Engine {
             } else {
                 None
             };
+            let current_snap = current.as_ref().map(|c| c.snap.clone());
+            let note_changed = current_snap
+                .as_ref()
+                .map(|c| !c.same_note(&want))
+                .unwrap_or(true);
             let tx = lib.unchecked_transaction().map_err(err)?;
-            if current.is_some() {
+            if !note_changed {
+                // Only attachments differ: leave the note row alone.
+            } else if current.is_some() {
                 tx.execute(
                     "UPDATE notes SET title = ?2, body_ydoc = ?3, body_text = ?4, updated = ?5, pinned = ?6, encrypted = ?7,
                         deleted_at = CASE WHEN ?8 IS NULL THEN NULL ELSE COALESCE(deleted_at, ?8) END WHERE id = ?1",
@@ -1508,7 +1625,7 @@ impl Engine {
                 .as_ref()
                 .map(|c| c.snap.tags.clone())
                 .unwrap_or_default();
-            if cur_tags != want.tags {
+            if note_changed && cur_tags != want.tags {
                 tx.execute(
                     "DELETE FROM note_tags WHERE note_id = ?1",
                     params![id.as_bytes()],
@@ -1534,11 +1651,61 @@ impl Engine {
                 }
                 report.tags_changed = true;
             }
+            // Attachments: add the ones whose file has arrived, remove deleted ones.
+            let have: Vec<String> = current_snap
+                .as_ref()
+                .map(|c| c.attachments.clone())
+                .unwrap_or_default();
+            let mut actual: std::collections::BTreeSet<String> = have.iter().cloned().collect();
+            for aid in &want.attachments {
+                if actual.contains(aid) {
+                    continue;
+                }
+                let (Some(rec), Ok(auuid)) = (s.fields.attachments.get(aid), Uuid::parse_str(aid))
+                else {
+                    continue;
+                };
+                if !fetch_blob(&self.blob_root, &folder, &rec.hash) {
+                    continue; // still uploading or downloading: next pass
+                }
+                let ocr = if rec.mime.starts_with("image/") || rec.mime == "application/pdf" {
+                    "pending"
+                } else {
+                    "skipped"
+                };
+                tx.execute(
+                    "INSERT OR IGNORE INTO attachments (id, note_id, hash, mime, size, filename, ocr_text, ocr_status, created)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8)",
+                    params![auuid.as_bytes(), id.as_bytes(), rec.hash, rec.mime, rec.size as i64, rec.filename, ocr, rec.created],
+                )
+                .map_err(err)?;
+                actual.insert(aid.clone());
+            }
+            for aid in &have {
+                if !want.attachments.contains(aid) {
+                    if let Ok(auuid) = Uuid::parse_str(aid) {
+                        tx.execute(
+                            "DELETE FROM attachments WHERE id = ?1",
+                            params![auuid.as_bytes()],
+                        )
+                        .map_err(err)?;
+                    }
+                    actual.remove(aid);
+                }
+            }
             tx.commit().map_err(err)?;
+            let actual: Vec<String> = actual.into_iter().collect();
+            let atts_changed = actual != have;
+            let mut now_db = want;
+            now_db.attachments = actual;
             let s = self.notes.get_mut(&id).unwrap();
-            s.db = Some(want);
-            s.changed = true;
-            report.changed_notes.push(id.to_string());
+            if s.db.as_ref() != Some(&now_db) {
+                s.db = Some(now_db);
+                s.changed = true;
+            }
+            if note_changed || atts_changed {
+                report.changed_notes.push(id.to_string());
+            }
         }
 
         // D. This computer's files.
@@ -1550,6 +1717,14 @@ impl Engine {
             .collect();
         for id in ids {
             let s = self.notes.get(&id).unwrap();
+            for rec in s.fields.attachments.values().filter(|r| !r.deleted) {
+                if let Err(e) = upload_blob(&self.blob_root, &folder, &rec.hash) {
+                    tracing::warn!(
+                        "could not copy attachment {} to the shared folder: {e}",
+                        rec.filename
+                    );
+                }
+            }
             let file = NoteFile {
                 jotly: FORMAT,
                 note: id,
@@ -1675,6 +1850,7 @@ impl Engine {
                     t: t.clone(),
                 },
                 edited: t,
+                attachments: ln.atts.clone(),
             };
             self.notes.insert(
                 id,
@@ -1764,6 +1940,23 @@ impl Engine {
                 t: t.clone(),
             };
         }
+        if cur.attachments != snap.attachments {
+            for (aid, rec) in &ln.atts {
+                if !snap.attachments.contains(aid) {
+                    s.fields
+                        .attachments
+                        .entry(aid.clone())
+                        .or_insert_with(|| rec.clone());
+                }
+            }
+            for aid in &snap.attachments {
+                if !ln.atts.contains_key(aid) {
+                    if let Some(r) = s.fields.attachments.get_mut(aid) {
+                        r.deleted = true;
+                    }
+                }
+            }
+        }
         if let Some(body) = &cur.body {
             let base = snap.body.clone().unwrap_or_else(|| s.text.clone());
             if *body != base {
@@ -1782,6 +1975,51 @@ impl Engine {
         s.changed = true;
         Ok(())
     }
+}
+
+fn valid_hash(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Copy an attachment file into the notebook folder's `files/` (once; the
+/// name is its content hash, so every computer writes the same bytes).
+fn upload_blob(blob_root: &Path, folder: &Path, hash: &str) -> Result<()> {
+    if !valid_hash(hash) {
+        return Ok(());
+    }
+    let dest = folder.join("files").join(hash);
+    if dest.exists() {
+        return Ok(());
+    }
+    let store = jotly_store::BlobStore::new(blob_root).map_err(err)?;
+    let src = store.path_for(hash).map_err(err)?;
+    if !src.exists() {
+        return Ok(()); // not on this computer
+    }
+    let data = std::fs::read(&src).map_err(err)?;
+    write_atomic(&dest, &data)
+}
+
+/// Make sure this computer's attachment store has `hash`, copying it from
+/// the notebook folder. False while the file hasn't arrived (or is partial).
+fn fetch_blob(blob_root: &Path, folder: &Path, hash: &str) -> bool {
+    if !valid_hash(hash) {
+        return false;
+    }
+    let Ok(store) = jotly_store::BlobStore::new(blob_root) else {
+        return false;
+    };
+    if store.contains(hash) {
+        return true;
+    }
+    let src = folder.join("files").join(hash);
+    let Ok(data) = std::fs::read(&src) else {
+        return false;
+    };
+    if blake3::hash(&data).to_hex().as_str() != hash {
+        return false; // still downloading
+    }
+    store.put_bytes(&data).is_ok()
 }
 
 fn load_tag_ids(conn: &Connection) -> Result<HashMap<String, Uuid>> {

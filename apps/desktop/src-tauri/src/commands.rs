@@ -1021,6 +1021,7 @@ pub fn add_attachment(
     mime: String,
     bytes: Vec<u8>,
 ) -> Result<AttachmentDto, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_core::Attachment;
     use jotly_store::AttachmentRepo;
     use chrono::Utc;

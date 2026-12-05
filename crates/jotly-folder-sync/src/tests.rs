@@ -5,6 +5,7 @@ use jotly_store::{NoteRepo, NotebookRepo};
 
 struct Pc {
     db: PathBuf,
+    blobs: PathBuf,
     eng: Engine,
 }
 
@@ -14,8 +15,19 @@ impl Pc {
         std::fs::create_dir_all(&data).unwrap();
         let db = data.join("jotly.db");
         jotly_store::open(&db).unwrap();
-        let eng = Engine::open(&data, &db, &format!("dev-{name}"), name).unwrap();
-        Pc { db, eng }
+        let eng = Engine::open(
+            &data,
+            &db,
+            &data.join("blobs-root"),
+            &format!("dev-{name}"),
+            name,
+        )
+        .unwrap();
+        Pc {
+            db,
+            blobs: data.join("blobs-root"),
+            eng,
+        }
     }
     fn lib(&self) -> Connection {
         jotly_store::open(&self.db).unwrap()
@@ -67,6 +79,41 @@ impl Pc {
         }
         n.updated = chrono::Utc::now();
         repo.update(&n).unwrap();
+    }
+    fn attach(&self, note: Uuid, name: &str, data: &[u8]) -> Uuid {
+        let stored = jotly_store::BlobStore::new(&self.blobs)
+            .unwrap()
+            .put_bytes(data)
+            .unwrap();
+        let a = jotly_core::Attachment {
+            id: Uuid::now_v7(),
+            note_id: Some(note),
+            hash: stored.hash,
+            mime: "application/pdf".into(),
+            size: stored.size,
+            filename: name.into(),
+            ocr_text: None,
+            ocr_status: jotly_core::OcrStatus::Pending,
+            created: chrono::Utc::now(),
+        };
+        jotly_store::AttachmentRepo::new(&self.lib())
+            .insert(&a)
+            .unwrap();
+        a.id
+    }
+    fn files(&self, note: Uuid) -> Vec<(String, Vec<u8>)> {
+        let store = jotly_store::BlobStore::new(&self.blobs).unwrap();
+        jotly_store::AttachmentRepo::new(&self.lib())
+            .list_for_note(note)
+            .unwrap()
+            .into_iter()
+            .map(|a| {
+                (
+                    a.filename,
+                    std::fs::read(store.path_for(&a.hash).unwrap()).unwrap(),
+                )
+            })
+            .collect()
     }
     fn get(&self, id: Uuid) -> Option<jotly_core::Note> {
         NoteRepo::new(&self.lib()).get(id).unwrap()
@@ -539,4 +586,63 @@ fn restoring_an_old_backup_does_not_push_old_text() {
     settle(&mut [&mut a, &mut b]);
     assert_eq!(a.html(n), "<p>v2 from B</p>");
     assert_eq!(b.html(n), "<p>v2 from B</p>");
+}
+
+#[test]
+fn attachment_files_sync() {
+    let (tmp, cloud) = setup();
+    let mut a = Pc::new(tmp.path(), "a");
+    let mut b = Pc::new(tmp.path(), "b");
+    let nb = a.notebook("N");
+    let n = a.add(nb, "T", "<p>x</p>");
+    a.attach(n, "contract.pdf", b"%PDF-1.7 contract");
+    let folder = a.eng.link_new(nb, &cloud).unwrap();
+    a.sync();
+    b.eng.join(&folder).unwrap();
+    b.sync();
+    assert_eq!(
+        b.files(n),
+        vec![("contract.pdf".to_string(), b"%PDF-1.7 contract".to_vec())]
+    );
+
+    // Added on both computers at once: both files end up on both.
+    a.attach(n, "from-a.pdf", b"AAA");
+    b.attach(n, "from-b.pdf", b"BBB");
+    settle(&mut [&mut a, &mut b]);
+    for pc in [&a, &b] {
+        let mut names: Vec<String> = pc.files(n).into_iter().map(|f| f.0).collect();
+        names.sort();
+        assert_eq!(names, vec!["contract.pdf", "from-a.pdf", "from-b.pdf"]);
+    }
+    assert!(a.sync().is_empty() && b.sync().is_empty());
+
+    // A file whose upload hasn't finished is picked up once it is complete.
+    let big = vec![7u8; 100_000];
+    let hash = blake3::hash(&big).to_hex().to_string();
+    a.attach(n, "big.bin", &big);
+    a.sync();
+    let shared = folder.join("files").join(&hash);
+    std::fs::write(&shared, &big[..1000]).unwrap(); // partly downloaded on B
+    b.sync();
+    assert_eq!(b.files(n).len(), 3);
+    std::fs::write(&shared, &big).unwrap();
+    b.sync();
+    assert_eq!(b.files(n).len(), 4);
+
+    // Removing an attachment on one computer removes it on the other.
+    let gone = jotly_store::AttachmentRepo::new(&b.lib())
+        .list_for_note(n)
+        .unwrap()
+        .into_iter()
+        .find(|x| x.filename == "from-a.pdf")
+        .unwrap();
+    b.lib()
+        .execute(
+            "DELETE FROM attachments WHERE id = ?1",
+            params![gone.id.as_bytes()],
+        )
+        .unwrap();
+    b.sync();
+    a.sync();
+    assert!(!a.files(n).iter().any(|f| f.0 == "from-a.pdf"));
 }

@@ -31,4 +31,7 @@ and their own conflict handling (duplicate "conflict copies").
 - Latency is bound by the cloud service (seconds), not by Jotly.
 - No server or account is needed; works with any folder sync tool.
 - Same-spot concurrent edits keep both texts rather than choosing one.
-- Attachment-panel files and encryption salts are not shared yet.
+- Attachments: records merge as a set with sticky tombstones; files live in
+  `files/<blake3>` and are verified by hash before use.
+- Encryption salts are not shared, so encrypted notes decrypt only where they
+  were encrypted.

@@ -38,7 +38,9 @@ impl Drop for KickOnDrop {
 
 pub fn init(data_dir: &Path, db_path: &Path) -> Result<(), String> {
     let id = crate::cloud_backup::device_id(data_dir);
-    let engine = Engine::open(data_dir, db_path, &id, &crate::cloud_backup::device_name())?;
+    // Same attachment store as the commands and the clipper use.
+    let blobs = data_dir.join("blobs-root");
+    let engine = Engine::open(data_dir, db_path, &blobs, &id, &crate::cloud_backup::device_name())?;
     let _ = ENGINE.set(Mutex::new(engine));
     Ok(())
 }

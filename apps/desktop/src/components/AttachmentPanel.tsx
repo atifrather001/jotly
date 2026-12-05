@@ -1,4 +1,4 @@
-import { createSignal, For, Show, onMount } from 'solid-js';
+import { createEffect, createSignal, For, Show, on, onMount } from 'solid-js';
 import { useApp } from '../stores/app';
 
 interface Attachment {
@@ -33,6 +33,8 @@ export function AttachmentPanel({ app, noteId }: { app: ReturnType<typeof useApp
   }
 
   onMount(refresh);
+  // Files added or removed on another computer (shared notebook).
+  createEffect(on(app.remoteChange, (rc) => rc.ids.includes(noteId) && void refresh(), { defer: true }));
 
   async function addFiles(files: FileList | File[]) {
     setBusy(true);
