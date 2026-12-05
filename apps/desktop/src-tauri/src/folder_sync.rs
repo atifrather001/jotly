@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-use jotly_folder_sync::{Engine, FoundNotebook, LinkStatus, SyncReport};
+use jotly_folder_sync::{Discovery, Engine, LinkStatus, SyncReport};
 use serde::Serialize;
 use tauri::{Emitter, State};
 
@@ -150,15 +150,16 @@ pub fn folder_sync_stop(notebook_id: String) -> Result<(), String> {
     with(|e| e.unlink(id))
 }
 
-/// Shared notebooks in this computer's cloud folders (plus `extra`, a folder the user typed).
+/// Shared notebooks in this computer's cloud folders (plus `extra`, a folder
+/// the user typed), and which folders were searched.
 #[tauri::command]
-pub fn folder_sync_discover(extra: Option<String>) -> Result<Vec<FoundNotebook>, String> {
-    let mut roots: Vec<PathBuf> = crate::cloud_backup::detect_folders()
+pub fn folder_sync_discover(extra: Option<String>) -> Result<Discovery, String> {
+    let mut roots: Vec<(String, PathBuf)> = crate::cloud_backup::detect_folders()
         .into_iter()
-        .map(|f| PathBuf::from(f.path))
+        .map(|f| (f.name, PathBuf::from(f.path)))
         .collect();
     if let Some(x) = extra.filter(|x| !x.trim().is_empty()) {
-        roots.insert(0, PathBuf::from(x.trim()));
+        roots.insert(0, ("Typed folder".into(), jotly_folder_sync::clean_path(&x)));
     }
     with(|e| Ok(e.discover(&roots)))
 }

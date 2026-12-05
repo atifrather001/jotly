@@ -167,7 +167,7 @@ fn share_and_open_on_second_computer() {
         .join(format!("{n1}.json"))
         .exists());
 
-    let found = b.eng.discover(&[cloud.clone()]);
+    let found = b.eng.discover(&[("OneDrive".into(), cloud.clone())]).found;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "Work");
     let (id, _) = b.eng.join(Path::new(&found[0].folder)).unwrap();
@@ -645,4 +645,70 @@ fn attachment_files_sync() {
     b.sync();
     a.sync();
     assert!(!a.files(n).iter().any(|f| f.0 == "from-a.pdf"));
+}
+
+#[test]
+fn opening_accepts_pasted_paths_and_parent_folders() {
+    let (tmp, cloud) = setup();
+    let mut a = Pc::new(tmp.path(), "a");
+    let mut b = Pc::new(tmp.path(), "b");
+    // Notebook kept deeper in the cloud drive, in a folder with a space.
+    let docs = cloud.join("My Documents");
+    std::fs::create_dir_all(&docs).unwrap();
+    let nb = a.notebook("Work");
+    a.add(nb, "T", "<p>x</p>");
+    // Pasted with quotes and a trailing slash, as macOS "Copy as Pathname" + Terminal produce.
+    let folder = a
+        .eng
+        .link_new(nb, Path::new(&format!("'{}/'", docs.display())))
+        .unwrap();
+    assert_eq!(folder, docs.join("Jotly").join("Work"));
+    a.sync();
+
+    // Discovery finds it below the cloud root.
+    let d = b.eng.discover(&[
+        ("OneDrive".into(), cloud.clone()),
+        ("Missing".into(), tmp.path().join("nope")),
+    ]);
+    assert_eq!(d.found.len(), 1);
+    assert!(d.searched[0].error.is_none());
+    assert!(d.searched[1]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("not found"));
+
+    // Opening the cloud root (quoted) finds the one notebook inside.
+    let (id, name) = b
+        .eng
+        .join(Path::new(&format!("'{}'", cloud.display())))
+        .unwrap();
+    assert_eq!((id, name.as_str()), (nb, "Work"));
+    b.sync();
+    assert_eq!(b.count(nb), 1);
+
+    // An empty cloud folder says what to do first.
+    let empty = tmp.path().join("Dropbox");
+    std::fs::create_dir_all(&empty).unwrap();
+    let mut c = Pc::new(tmp.path(), "c");
+    let e = c.eng.join(&empty).unwrap_err();
+    assert!(e.contains("sharing a notebook first"), "{e}");
+}
+
+#[test]
+fn clean_path_handles_pasted_forms() {
+    assert_eq!(
+        clean_path("  '/Users/a/Library/CloudStorage/OneDrive-X' "),
+        PathBuf::from("/Users/a/Library/CloudStorage/OneDrive-X")
+    );
+    assert_eq!(clean_path("\"/tmp/x/\""), PathBuf::from("/tmp/x"));
+    assert_eq!(
+        clean_path("file:///Users/a/My%20Drive/"),
+        PathBuf::from("/Users/a/My Drive")
+    );
+    #[cfg(not(windows))]
+    assert_eq!(
+        clean_path("/Users/a/My\\ Drive"),
+        PathBuf::from("/Users/a/My Drive")
+    );
 }

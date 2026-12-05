@@ -188,8 +188,19 @@ fn folder_label(kind: &str, p: &Path) -> String {
         if let Some(org) = leaf.strip_prefix("OneDrive - ") {
             return format!("OneDrive ({org})");
         }
-        if leaf == "OneDrive" {
+        if leaf == "OneDrive" || leaf == "OneDrive-Personal" {
             return "OneDrive (personal)".into();
+        }
+        // macOS: ~/Library/CloudStorage/OneDrive-<Organization>
+        if let Some(org) = leaf.strip_prefix("OneDrive-") {
+            return format!("OneDrive ({org})");
+        }
+    }
+    // macOS: ~/Library/CloudStorage/GoogleDrive-<account>/My Drive
+    if kind == "Google Drive" {
+        let acct = if leaf == "My Drive" { p.parent().and_then(|q| q.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { leaf.clone() };
+        if let Some(a) = acct.strip_prefix("GoogleDrive-") {
+            return format!("Google Drive ({a})");
         }
     }
     kind.to_string()
@@ -611,6 +622,9 @@ mod tests {
         assert_eq!(super::folder_label("OneDrive", Path::new("C:/Users/a/OneDrive - NexaSecure Cloud & AI")), "OneDrive (NexaSecure Cloud & AI)");
         assert_eq!(super::folder_label("OneDrive (work)", Path::new("C:/Users/a/OneDrive")), "OneDrive (personal)");
         assert_eq!(super::folder_label("Dropbox", Path::new("C:/Users/a/Dropbox")), "Dropbox");
+        assert_eq!(super::folder_label("OneDrive", Path::new("/Users/a/Library/CloudStorage/OneDrive-NexaSecure")), "OneDrive (NexaSecure)");
+        assert_eq!(super::folder_label("OneDrive", Path::new("/Users/a/Library/CloudStorage/OneDrive-Personal")), "OneDrive (personal)");
+        assert_eq!(super::folder_label("Google Drive", Path::new("/Users/a/Library/CloudStorage/GoogleDrive-a@b.com/My Drive")), "Google Drive (a@b.com)");
     }
 
     use super::*;

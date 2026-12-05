@@ -218,6 +218,136 @@ pub struct FoundNotebook {
     pub linked: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchedFolder {
+    pub name: String,
+    pub path: String,
+    /// Why the folder couldn't be read, if it couldn't.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Discovery {
+    pub found: Vec<FoundNotebook>,
+    pub searched: Vec<SearchedFolder>,
+}
+
+/// Clean up a path typed or pasted by a person: surrounding quotes (macOS
+/// "Copy as Pathname" and Terminal add them), `\ ` escapes, `file://` URLs,
+/// `~` for the home folder, and a trailing slash.
+pub fn clean_path(input: &str) -> PathBuf {
+    let mut s = input.trim().to_string();
+    for q in ['\'', '"'] {
+        if s.len() >= 2 && s.starts_with(q) && s.ends_with(q) {
+            s = s[1..s.len() - 1].to_string();
+        }
+    }
+    s = s
+        .trim_start_matches(['\'', '"'])
+        .trim_end_matches(['\'', '"'])
+        .to_string();
+    if let Some(rest) = s.strip_prefix("file://") {
+        s = percent_decode(rest);
+    }
+    if !cfg!(windows) {
+        s = s.replace("\\ ", " ");
+    }
+    if s == "~" || s.starts_with("~/") || s.starts_with("~\\") {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            s = format!("{}{}", PathBuf::from(home).display(), &s[1..]);
+        }
+    }
+    while s.len() > 1 && (s.ends_with('/') || (s.ends_with('\\') && !s.ends_with(":\\"))) {
+        s.pop();
+    }
+    PathBuf::from(s)
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A readable reason for a folder that can't be opened.
+fn explain_io(path: &Path, e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => format!("Folder not found: {}", path.display()),
+        std::io::ErrorKind::PermissionDenied => {
+            if cfg!(target_os = "macos") {
+                format!(
+                    "Jotly isn't allowed to read {}. Open System Settings > Privacy & Security > Files and Folders (or Full Disk Access) and allow Jotly, then try again.",
+                    path.display()
+                )
+            } else {
+                format!("Jotly isn't allowed to read {}.", path.display())
+            }
+        }
+        _ => format!("Can't read {}: {e}", path.display()),
+    }
+}
+
+/// Shared notebook folders at or below `root`, at most `depth` levels down.
+/// Hidden folders and notebook internals are skipped; the walk is capped so a
+/// huge cloud drive stays quick.
+fn find_notebooks(root: &Path, depth: usize) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut queue = vec![(root.to_path_buf(), 0usize)];
+    let mut visited = 0usize;
+    while let Some((dir, d)) = queue.pop() {
+        visited += 1;
+        if visited > 4000 {
+            break;
+        }
+        if dir.join(MARKER).exists() {
+            out.push(dir);
+            continue; // don't look inside a notebook
+        }
+        // iCloud Drive keeps not-yet-downloaded files as ".name.icloud".
+        let placeholder = dir.join(format!(".{MARKER}.icloud"));
+        if placeholder.exists() {
+            request_download(&placeholder);
+        }
+        if d >= depth {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut subdirs: Vec<PathBuf> = rd
+            .flatten()
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .map(|e| e.path())
+            .filter(|p| {
+                let n = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                !n.starts_with('.') && n != "node_modules" && n != "devices" && n != "files"
+            })
+            .collect();
+        // Look in "Jotly" folders first.
+        subdirs.sort_by_key(|p| p.file_name().map(|n| n != APP_DIR).unwrap_or(true));
+        for p in subdirs.into_iter().rev() {
+            queue.push((p, d + 1));
+        }
+    }
+    out.sort();
+    out
+}
+
 /// What a tick changed in the local library.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SyncReport {
@@ -847,8 +977,10 @@ impl Engine {
         if self.is_linked(notebook_id) {
             return Err("This notebook is already synced with a folder.".into());
         }
-        if !cloud_folder.is_dir() {
-            return Err(format!("Folder not found: {}", cloud_folder.display()));
+        let cleaned = clean_path(&cloud_folder.display().to_string());
+        let cloud_folder = cleaned.as_path();
+        if let Err(e) = std::fs::read_dir(cloud_folder) {
+            return Err(explain_io(cloud_folder, &e));
         }
         let lib = self.open_library()?;
         let name: String = lib
@@ -912,7 +1044,35 @@ impl Engine {
     }
 
     /// Open a shared notebook folder on this computer.
+    /// `folder` may be the notebook folder itself, or a folder above it (the
+    /// cloud folder or its `Jotly` folder) holding exactly one shared notebook.
     pub fn join(&mut self, folder: &Path) -> Result<(Uuid, String)> {
+        let folder = clean_path(&folder.display().to_string());
+        let folder = folder.as_path();
+        if let Err(e) = std::fs::read_dir(folder) {
+            return Err(explain_io(folder, &e));
+        }
+        let picked;
+        let folder = if read_marker(folder).is_some() {
+            folder
+        } else {
+            let mut found = find_notebooks(folder, 3);
+            match found.len() {
+                0 => return Err(format!(
+                    "No shared notebook in {}. A shared notebook is created by sharing a notebook first: on the computer that has your notes, point at the notebook in Jotly's sidebar and click its cloud icon. \
+                     When the cloud service has copied the new Jotly folder here, it appears in this list.",
+                    folder.display()
+                )),
+                1 => {
+                    picked = found.remove(0);
+                    picked.as_path()
+                }
+                _ => {
+                    let names: Vec<String> = found.iter().filter_map(|d| read_marker(d).map(|m| m.name)).collect();
+                    return Err(format!("This folder holds several shared notebooks ({}). Pick one from the list.", names.join(", ")));
+                }
+            }
+        };
         let m = read_marker(folder).ok_or("This folder is not a Jotly shared notebook (no jotly-notebook.json). If it was just created on another computer, wait for the cloud service to finish downloading it.")?;
         if m.jotly > FORMAT {
             return Err(
@@ -1083,48 +1243,54 @@ impl Engine {
             .collect()
     }
 
-    /// Shared notebooks found in the given cloud folders (and their `Jotly` subfolder).
-    pub fn discover(&self, roots: &[PathBuf]) -> Vec<FoundNotebook> {
-        let mut out: Vec<FoundNotebook> = Vec::new();
-        let look = |dir: &Path, out: &mut Vec<FoundNotebook>| {
-            if let Some(m) = read_marker(dir) {
-                if out.iter().any(|f| f.folder == dir.display().to_string()) {
-                    return;
-                }
-                let devices = std::fs::read_dir(dir.join("devices"))
-                    .map(|rd| {
-                        rd.flatten()
-                            .filter_map(|e| {
-                                let s =
-                                    std::fs::read_to_string(e.path().join("device.json")).ok()?;
-                                serde_json::from_str::<DeviceFile>(&s).ok().map(|d| d.name)
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                out.push(FoundNotebook {
-                    folder: dir.display().to_string(),
-                    notebook_id: m.notebook_id.to_string(),
-                    name: m.name,
-                    devices,
-                    linked: self.links.iter().any(|l| l.notebook_id == m.notebook_id),
-                });
-            }
-        };
-        for root in roots {
-            look(root, &mut out);
-            for base in [root.clone(), root.join(APP_DIR)] {
-                if let Ok(rd) = std::fs::read_dir(&base) {
-                    for e in rd.flatten() {
-                        let p = e.path();
-                        if p.is_dir() {
-                            look(&p, &mut out);
-                        }
-                    }
+    /// Shared notebooks in the given cloud folders, searched a few levels deep
+    /// (`OneDrive/Jotly/Work`, but also `OneDrive/Documents/Jotly/Work`).
+    /// `roots` are (label, path). Each root is reported, with the reason when
+    /// it can't be read (on macOS, for example, file access not allowed).
+    pub fn discover(&self, roots: &[(String, PathBuf)]) -> Discovery {
+        let mut found: Vec<FoundNotebook> = Vec::new();
+        let mut searched = Vec::new();
+        for (label, root) in roots {
+            let error = match std::fs::read_dir(root) {
+                Ok(_) => None,
+                Err(e) => Some(explain_io(root, &e)),
+            };
+            if error.is_none() {
+                for dir in find_notebooks(root, 3) {
+                    self.push_found(&dir, &mut found);
                 }
             }
+            searched.push(SearchedFolder {
+                name: label.clone(),
+                path: root.display().to_string(),
+                error,
+            });
         }
-        out
+        Discovery { found, searched }
+    }
+
+    fn push_found(&self, dir: &Path, out: &mut Vec<FoundNotebook>) {
+        let Some(m) = read_marker(dir) else { return };
+        if out.iter().any(|f| f.folder == dir.display().to_string()) {
+            return;
+        }
+        let devices = std::fs::read_dir(dir.join("devices"))
+            .map(|rd| {
+                rd.flatten()
+                    .filter_map(|e| {
+                        let s = std::fs::read_to_string(e.path().join("device.json")).ok()?;
+                        serde_json::from_str::<DeviceFile>(&s).ok().map(|d| d.name)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(FoundNotebook {
+            folder: dir.display().to_string(),
+            notebook_id: m.notebook_id.to_string(),
+            name: m.name,
+            devices,
+            linked: self.links.iter().any(|l| l.notebook_id == m.notebook_id),
+        });
     }
 
     fn load_link_state(&mut self, nb: Uuid) -> Result<()> {
