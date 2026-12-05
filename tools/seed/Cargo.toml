@@ -9,7 +9,7 @@ rand = { version = "0.8", features = ["getrandom", "std_rng"] }
 uuid = { version = "1.10", features = ["v7"] }
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
-rusqlite = { version = "0.33", default-features = false, features = ["bundled", "chrono", "serde_json", "uuid"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "chrono", "serde_json", "uuid"] }
 jotly-core = { path = "../../crates/jotly-core" }
 jotly-store = { path = "../../crates/jotly-store" }
 

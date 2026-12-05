@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal } from 'solid-js';
+import { For, Show, createEffect, createSignal, type JSX } from 'solid-js';
 import type { App } from '../stores/app';
 import { IconX } from './Icons';
 
@@ -109,8 +109,8 @@ export function ToastHost(props: { app: App }) {
 
 /** Small click-outside dropdown. */
 export function Dropdown(props: {
-  trigger: (open: () => void, isOpen: boolean) => any;
-  children: (close: () => void) => any;
+  trigger: (open: () => void, isOpen: boolean) => JSX.Element;
+  children: (close: () => void) => JSX.Element;
   align?: 'left' | 'right';
 }) {
   const [open, setOpen] = createSignal(false);

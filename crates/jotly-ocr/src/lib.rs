@@ -96,10 +96,16 @@ pub enum OcrError {
 pub struct StubOcrEngine;
 
 impl OcrEngine for StubOcrEngine {
-    fn name(&self) -> &str { "stub" }
-    fn is_available(&self) -> bool { false }
+    fn name(&self) -> &str {
+        "stub"
+    }
+    fn is_available(&self) -> bool {
+        false
+    }
     fn ocr(&self, _image_path: &std::path::Path) -> Result<OcrResult, OcrError> {
-        Err(OcrError::Unavailable("no platform OCR engine compiled".into()))
+        Err(OcrError::Unavailable(
+            "no platform OCR engine compiled".into(),
+        ))
     }
 }
 
@@ -108,8 +114,12 @@ impl OcrEngine for StubOcrEngine {
 pub struct MockOcrEngine;
 
 impl OcrEngine for MockOcrEngine {
-    fn name(&self) -> &str { "mock" }
-    fn is_available(&self) -> bool { true }
+    fn name(&self) -> &str {
+        "mock"
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
     fn ocr(&self, image_path: &std::path::Path) -> Result<OcrResult, OcrError> {
         let text = image_path
             .file_stem()
@@ -166,7 +176,12 @@ impl OcrQueue {
             .spawn(move || run_worker(engine, rx, job_tx_worker, paused_worker))
             .ok();
         (
-            Self { tx: Some(tx), job_tx, paused, handle },
+            Self {
+                tx: Some(tx),
+                job_tx,
+                paused,
+                handle,
+            },
             job_rx,
         )
     }
@@ -247,7 +262,9 @@ mod tests {
     #[test]
     fn mock_engine_returns_stem_and_words() {
         let engine = MockOcrEngine;
-        let res = engine.ocr(std::path::Path::new("/tmp/Scan Receipt 01.png")).unwrap();
+        let res = engine
+            .ocr(std::path::Path::new("/tmp/Scan Receipt 01.png"))
+            .unwrap();
         assert_eq!(res.text, "Scan Receipt 01");
         assert_eq!(res.words.len(), 3);
         assert_eq!(res.words[1].text, "Receipt");
@@ -257,7 +274,10 @@ mod tests {
     fn queue_runs_jobs_and_reports() {
         let (queue, rx) = OcrQueue::new(Box::new(MockOcrEngine), 4);
         let id = uuid::Uuid::now_v7();
-        assert!(queue.enqueue(OcrJob::new(id, std::path::PathBuf::from("/tmp/receipt text.png"))));
+        assert!(queue.enqueue(OcrJob::new(
+            id,
+            std::path::PathBuf::from("/tmp/receipt text.png")
+        )));
         let mut completed = false;
         for _ in 0..100 {
             if let Ok(job) = rx.recv_timeout(Duration::from_millis(50)) {
@@ -276,7 +296,10 @@ mod tests {
         let (queue, rx) = OcrQueue::new(Box::new(MockOcrEngine), 4);
         queue.set_paused(true);
         assert!(queue.is_paused());
-        assert!(queue.enqueue(OcrJob::new(uuid::Uuid::now_v7(), std::path::PathBuf::from("/tmp/x.png"))));
+        assert!(queue.enqueue(OcrJob::new(
+            uuid::Uuid::now_v7(),
+            std::path::PathBuf::from("/tmp/x.png")
+        )));
         // Should not complete while paused.
         assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
         queue.set_paused(false);

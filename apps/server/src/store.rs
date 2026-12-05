@@ -165,14 +165,23 @@ impl ServerStore for MemoryStore {
 
     fn add_device(&self, user_id: Uuid, name: &str) -> StoreResult<Device> {
         let mut devices = self.devices.lock().unwrap();
-        let d = Device { id: Uuid::now_v7(), user_id, name: name.to_string(), created: Utc::now() };
+        let d = Device {
+            id: Uuid::now_v7(),
+            user_id,
+            name: name.to_string(),
+            created: Utc::now(),
+        };
         devices.insert(d.id, d.clone());
         Ok(d)
     }
 
     fn list_devices(&self, user_id: Uuid) -> StoreResult<Vec<Device>> {
         let devices = self.devices.lock().unwrap();
-        Ok(devices.values().filter(|d| d.user_id == user_id).cloned().collect())
+        Ok(devices
+            .values()
+            .filter(|d| d.user_id == user_id)
+            .cloned()
+            .collect())
     }
 
     fn remove_device(&self, user_id: Uuid, device_id: Uuid) -> StoreResult<()> {
@@ -196,14 +205,19 @@ impl ServerStore for MemoryStore {
     fn pull_body_update(&self, note_id: Uuid, since: &[u8]) -> StoreResult<Vec<u8>> {
         let notes = self.notes.lock().unwrap();
         match notes.get(&note_id) {
-            Some(doc) => doc.encode_update_from(since).map_err(|e| StoreError::Storage(e.to_string())),
+            Some(doc) => doc
+                .encode_update_from(since)
+                .map_err(|e| StoreError::Storage(e.to_string())),
             None => Ok(Vec::new()),
         }
     }
 
     fn body_state_vector(&self, note_id: Uuid) -> StoreResult<Vec<u8>> {
         let notes = self.notes.lock().unwrap();
-        Ok(notes.get(&note_id).map(|d| d.state_vector()).unwrap_or_default())
+        Ok(notes
+            .get(&note_id)
+            .map(|d| d.state_vector())
+            .unwrap_or_default())
     }
 
     fn note_text(&self, note_id: Uuid) -> StoreResult<String> {
@@ -212,7 +226,10 @@ impl ServerStore for MemoryStore {
     }
 
     fn put_e2ee_note(&self, note_id: Uuid, ciphertext: &[u8]) -> StoreResult<()> {
-        self.e2ee.lock().unwrap().insert(note_id, ciphertext.to_vec());
+        self.e2ee
+            .lock()
+            .unwrap()
+            .insert(note_id, ciphertext.to_vec());
         Ok(())
     }
 
@@ -229,14 +246,22 @@ impl ServerStore for MemoryStore {
         let mut chunks = self.chunks.lock().unwrap();
         let entry = chunks.entry(chunk.hash.clone()).or_default();
         entry.insert(chunk.index, chunk.bytes);
-        self.chunk_meta.lock().unwrap().insert(chunk.hash, chunk.total);
+        self.chunk_meta
+            .lock()
+            .unwrap()
+            .insert(chunk.hash, chunk.total);
         Ok(())
     }
 
     fn attachment(&self, hash: &str) -> StoreResult<Vec<u8>> {
         let chunks = self.chunks.lock().unwrap();
         let parts = chunks.get(hash).ok_or(StoreError::NotFound)?;
-        let total = *self.chunk_meta.lock().unwrap().get(hash).ok_or(StoreError::NotFound)?;
+        let total = *self
+            .chunk_meta
+            .lock()
+            .unwrap()
+            .get(hash)
+            .ok_or(StoreError::NotFound)?;
         let mut out = Vec::new();
         for i in 0..total {
             let part = parts.get(&i).ok_or(StoreError::NotFound)?;
@@ -247,11 +272,22 @@ impl ServerStore for MemoryStore {
 
     fn attachment_complete(&self, hash: &str) -> StoreResult<bool> {
         let chunks = self.chunks.lock().unwrap();
-        let total = self.chunk_meta.lock().unwrap().get(hash).copied().unwrap_or(0);
+        let total = self
+            .chunk_meta
+            .lock()
+            .unwrap()
+            .get(hash)
+            .copied()
+            .unwrap_or(0);
         if total == 0 {
             return Ok(false);
         }
-        Ok((0..total).all(|i| chunks.get(hash).map(|m| m.contains_key(&i)).unwrap_or(false)))
+        Ok((0..total).all(|i| {
+            chunks
+                .get(hash)
+                .map(|m| m.contains_key(&i))
+                .unwrap_or(false)
+        }))
     }
 
     fn set_selective(&self, user_id: Uuid, notebook_id: Uuid, offline: bool) -> StoreResult<()> {
@@ -263,18 +299,32 @@ impl ServerStore for MemoryStore {
     }
 
     fn selective(&self, user_id: Uuid) -> StoreResult<Vec<(Uuid, bool)>> {
-        Ok(self.selective.lock().unwrap().get(&user_id).cloned().unwrap_or_default())
+        Ok(self
+            .selective
+            .lock()
+            .unwrap()
+            .get(&user_id)
+            .cloned()
+            .unwrap_or_default())
     }
 
     // ── Sharing ──
 
     fn create_share(&self, share: jotly_core::Share) -> StoreResult<jotly_core::Share> {
-        self.shares.lock().unwrap().insert(share.token.clone(), share.clone());
+        self.shares
+            .lock()
+            .unwrap()
+            .insert(share.token.clone(), share.clone());
         Ok(share)
     }
 
     fn share_by_token(&self, token: &str) -> StoreResult<jotly_core::Share> {
-        self.shares.lock().unwrap().get(token).cloned().ok_or(StoreError::NotFound)
+        self.shares
+            .lock()
+            .unwrap()
+            .get(token)
+            .cloned()
+            .ok_or(StoreError::NotFound)
     }
 
     fn revoke_share(&self, id: Uuid) -> StoreResult<bool> {
@@ -368,7 +418,12 @@ impl ServerStore for MemoryStore {
     }
 
     fn get_clip(&self, note_id: Uuid) -> StoreResult<ClipRecord> {
-        self.clips.lock().unwrap().get(&note_id).cloned().ok_or(StoreError::NotFound)
+        self.clips
+            .lock()
+            .unwrap()
+            .get(&note_id)
+            .cloned()
+            .ok_or(StoreError::NotFound)
     }
 }
 
@@ -391,15 +446,43 @@ mod tests {
     fn chunked_attachment_upload_and_dedupe() {
         let store = MemoryStore::new();
         let hash = "abc123";
-        store.put_attachment_chunk(AttachmentChunk { hash: hash.into(), index: 0, total: 3, bytes: b"hello ".to_vec() }).unwrap();
+        store
+            .put_attachment_chunk(AttachmentChunk {
+                hash: hash.into(),
+                index: 0,
+                total: 3,
+                bytes: b"hello ".to_vec(),
+            })
+            .unwrap();
         assert!(!store.attachment_complete(hash).unwrap());
-        store.put_attachment_chunk(AttachmentChunk { hash: hash.into(), index: 1, total: 3, bytes: b"world".to_vec() }).unwrap();
-        store.put_attachment_chunk(AttachmentChunk { hash: hash.into(), index: 2, total: 3, bytes: b"!".to_vec() }).unwrap();
+        store
+            .put_attachment_chunk(AttachmentChunk {
+                hash: hash.into(),
+                index: 1,
+                total: 3,
+                bytes: b"world".to_vec(),
+            })
+            .unwrap();
+        store
+            .put_attachment_chunk(AttachmentChunk {
+                hash: hash.into(),
+                index: 2,
+                total: 3,
+                bytes: b"!".to_vec(),
+            })
+            .unwrap();
         assert!(store.attachment_complete(hash).unwrap());
         assert_eq!(store.attachment(hash).unwrap(), b"hello world!");
 
         // Re-uploading the same hash overwrites the same chunks (dedupe by hash).
-        store.put_attachment_chunk(AttachmentChunk { hash: hash.into(), index: 0, total: 3, bytes: b"hello ".to_vec() }).unwrap();
+        store
+            .put_attachment_chunk(AttachmentChunk {
+                hash: hash.into(),
+                index: 0,
+                total: 3,
+                bytes: b"hello ".to_vec(),
+            })
+            .unwrap();
         assert_eq!(store.attachment(hash).unwrap(), b"hello world!");
     }
 
@@ -413,7 +496,9 @@ mod tests {
         // Capture what a peer knew *before* the edit.
         let sv_before = doc.state_vector();
         doc.append("server ");
-        store.push_body_update(note, device, &doc.encode_full_update().unwrap()).unwrap();
+        store
+            .push_body_update(note, device, &doc.encode_full_update().unwrap())
+            .unwrap();
 
         // A client that has nothing pulls everything.
         let full = store.pull_body_update(note, &[]).unwrap();

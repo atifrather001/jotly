@@ -66,9 +66,18 @@ fn enex_roundtrip_1000_notes_preserves_titles_dates_tags() {
     }
 
     // Tags deduped and note/tag links preserved.
-    let distinct_tags: std::collections::HashSet<_> = imported.tags.iter().map(|t| t.name.clone()).collect();
-    assert_eq!(distinct_tags.len(), 5, "expected 5 distinct tags (4 + 'even')");
-    assert_eq!(imported.note_tags.len(), 1000 + (1000 / 3 + 1), "note_tag edges mismatch");
+    let distinct_tags: std::collections::HashSet<_> =
+        imported.tags.iter().map(|t| t.name.clone()).collect();
+    assert_eq!(
+        distinct_tags.len(),
+        5,
+        "expected 5 distinct tags (4 + 'even')"
+    );
+    assert_eq!(
+        imported.note_tags.len(),
+        1000 + (1000 / 3 + 1),
+        "note_tag edges mismatch"
+    );
 
     // Body text preserved (checklist/table markers survive as text).
     assert!(imported.notes[0].body_text.contains("checklist"));
@@ -89,9 +98,18 @@ fn enex_todos_media_and_resource_bytes() {
 </en-export>"#;
     let r = import_enex(xml).unwrap();
     let html = String::from_utf8(r.notes[0].body_ydoc.clone()).unwrap();
-    assert!(!html.contains("en-note") && !html.contains("<?xml"), "{html}");
-    assert!(html.contains(r#"<li data-type="taskItem" data-checked="true"><p>Milk</p></li>"#), "{html}");
-    assert!(html.contains(r#"<li data-type="taskItem" data-checked="false"><p>Eggs</p></li>"#), "{html}");
+    assert!(
+        !html.contains("en-note") && !html.contains("<?xml"),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<li data-type="taskItem" data-checked="true"><p>Milk</p></li>"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<li data-type="taskItem" data-checked="false"><p>Eggs</p></li>"#),
+        "{html}"
+    );
     assert!(html.contains("[Attachment: image/png]"), "{html}");
     assert_eq!(r.attachments.len(), 1);
     assert_eq!(r.attachment_bytes[0], b"hello world");

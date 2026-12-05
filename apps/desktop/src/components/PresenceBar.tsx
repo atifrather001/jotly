@@ -1,4 +1,4 @@
-import { createSignal, For, Show, onMount } from 'solid-js';
+import { For, Show, onMount } from 'solid-js';
 import { useApp } from '../stores/app';
 
 /** Presence bar: shows who else is editing this note and where. */

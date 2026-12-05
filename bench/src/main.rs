@@ -1,6 +1,5 @@
 use clap::Parser;
 use serde::Serialize;
-use std::collections::HashMap;
 use std::time::Instant;
 
 #[derive(Parser, Debug)]

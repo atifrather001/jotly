@@ -156,7 +156,8 @@ pub fn hash_password(password: &str) -> Result<String, CryptoError> {
     use argon2::password_hash::SaltString;
     let mut salt_bytes = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut salt_bytes);
-    let salt = SaltString::encode_b64(&salt_bytes).map_err(|e| CryptoError::Derivation(e.to_string()))?;
+    let salt =
+        SaltString::encode_b64(&salt_bytes).map_err(|e| CryptoError::Derivation(e.to_string()))?;
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
         .map(|h| h.to_string())
@@ -167,7 +168,9 @@ pub fn hash_password(password: &str) -> Result<String, CryptoError> {
 pub fn verify_password(password: &str, phc: &str) -> bool {
     use argon2::password_hash::{PasswordHash, PasswordVerifier};
     match PasswordHash::new(phc) {
-        Ok(parsed) => Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok(),
+        Ok(parsed) => Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok(),
         Err(_) => false,
     }
 }
@@ -177,18 +180,22 @@ pub struct Keychain;
 
 impl Keychain {
     fn entry() -> Result<Entry, CryptoError> {
-        Entry::new(KEYCHAIN_SERVICE, MASTER_KEY_KEY).map_err(|e| CryptoError::Keychain(e.to_string()))
+        Entry::new(KEYCHAIN_SERVICE, MASTER_KEY_KEY)
+            .map_err(|e| CryptoError::Keychain(e.to_string()))
     }
     pub fn store_master_key(key: &[u8]) -> Result<(), CryptoError> {
         let e = Self::entry()?;
         let encoded = STANDARD.encode(key);
-        e.set_password(&encoded).map_err(|e| CryptoError::Keychain(e.to_string()))
+        e.set_password(&encoded)
+            .map_err(|e| CryptoError::Keychain(e.to_string()))
     }
     pub fn load_master_key() -> Result<Option<Vec<u8>>, CryptoError> {
         let e = Self::entry()?;
         match e.get_password() {
             Ok(pw) => Ok(Some(
-                STANDARD.decode(pw).map_err(|e| CryptoError::Encoding(e.to_string()))?,
+                STANDARD
+                    .decode(pw)
+                    .map_err(|e| CryptoError::Encoding(e.to_string()))?,
             )),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(CryptoError::Keychain(e.to_string())),

@@ -3,54 +3,81 @@ name: Jotly CI
 on:
   push:
     branches: [main]
+  # Every PR, including ones into feature branches, so fixes can be
+  # checked before they reach main.
   pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTUP_HOME: ${{ github.workspace }}/jotly/.rustup
-  CARGO_HOME: ${{ github.workspace }}/jotly/.cargo
+
+# Linux jobs install the GTK/WebKit packages Tauri needs to compile the
+# desktop crate: https://v2.tauri.app/start/prerequisites/#linux
 
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
+      - name: Install Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libxdo-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
-          profile: minimal
-          override: true
-      - run: cargo fmt --check --workspace
-      - run: cargo clippy --workspace -- -D warnings
-      - run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck
+          components: rustfmt, clippy
+      - uses: swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Frontend lint and typecheck
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
 
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
         with:
-          toolchain: stable
-          profile: minimal
-          override: true
-      - run: cargo install cargo-audit --locked
+          tool: cargo-audit
+      # Ignored advisories (unmaintained crates with no fix) are listed with
+      # reasons in .cargo/audit.toml.
       - run: cargo audit --deny warnings
-      - run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm audit --audit-level=high
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: npm audit
+        working-directory: apps/desktop
+        run: npm audit --audit-level=high
 
   test:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          profile: minimal
-          override: true
+      - name: Install Tauri system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libxdo-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
       - run: cargo test --workspace
 
   bench:
@@ -59,72 +86,50 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, windows-latest]
+        os: [macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          profile: minimal
-          override: true
-      - run: cargo run -p jotly-seed -- --output /tmp/jotly_bench.db --notes 10000 --attachments 2000
-      - run: cargo run -p jotly-bench -- --library /tmp/jotly_bench.db
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - run: cargo run --release -p jotly-seed -- --output "${{ runner.temp }}/jotly_bench.db" --notes 10000 --attachments 2000
+      - run: cargo run --release -p jotly-bench -- --library "${{ runner.temp }}/jotly_bench.db"
         env:
           BUDGET_FAIL_ON_REGRESSION: "1"
           REGRESSION_THRESHOLD: "0.10"
 
-  build-macos:
+  # Unsigned build check on each desktop platform. Signed installers are
+  # published by release.yml.
+  build:
     needs: [lint, test]
-    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: jotly-macos
+            bundle: target/release/bundle/dmg/*.dmg
+          - os: windows-latest
+            name: jotly-windows
+            bundle: |
+              target/release/bundle/msi/*.msi
+              target/release/bundle/nsis/*.exe
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
+      - uses: actions/setup-node@v4
         with:
-          toolchain: stable
-          profile: minimal
-          override: true
-      - run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm build
-      - run: cargo tauri build
-        env:
-          TAURI_SIGNING_CERTIFICATE: ${{ secrets.TAURI_SIGNING_CERTIFICATE }}
-          TAURI_KEYCHAIN: ${{ secrets.TAURI_KEYCHAIN }}
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - name: Build desktop app
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npx --yes @tauri-apps/cli@2 build
       - uses: actions/upload-artifact@v4
         with:
-          name: jotly-macos
-          path: apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
-
-  build-windows:
-    needs: [lint, test]
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          profile: minimal
-          override: true
-      - run: cd apps/desktop && pnpm install --frozen-lockfile && pnpm build
-      - run: cargo tauri build
-        env:
-          TAURI_CODESIGN_CERT: ${{ secrets.TAURI_CODESIGN_CERT }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: jotly-windows
-          path: apps/desktop/src-tauri/target/release/bundle/msi/*.msi
-
-  release:
-    needs: [build-macos, build-windows]
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-      - run: cargo install cyclonedx-bom
-      - run: cargo generate-sbom --format cyclonedx --output sbom.json
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            *.dmg
-            *.msi
-            *.exe
-          generate_release_notes: true
+          name: ${{ matrix.name }}
+          path: ${{ matrix.bundle }}
+          if-no-files-found: error

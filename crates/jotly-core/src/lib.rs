@@ -75,7 +75,7 @@ pub struct NoteTag {
 pub struct Attachment {
     pub id: EntityId,
     pub note_id: Option<EntityId>,
-    pub hash: String,              // BLAKE3 content address
+    pub hash: String, // BLAKE3 content address
     pub mime: String,
     pub size: u64,
     pub filename: String,
@@ -108,15 +108,12 @@ pub struct Task {
     pub deleted_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum TaskPriority {
     Low,
+    #[default]
     Normal,
     High,
-}
-
-impl Default for TaskPriority {
-    fn default() -> Self { TaskPriority::Normal }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -169,7 +166,7 @@ pub struct Share {
     pub id: EntityId,
     pub target_type: ShareTarget, // Note or Notebook
     pub target_id: EntityId,
-    pub token: String,       // public read-only link token
+    pub token: String, // public read-only link token
     pub password_hash: Option<String>,
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
     pub revoked: bool,
@@ -309,7 +306,9 @@ pub mod notebook {
             return Err(DomainError::Invalid("notebook name cannot be empty".into()));
         }
         if trimmed.len() > 100 {
-            return Err(DomainError::Invalid("notebook name too long (max 100 chars)".into()));
+            return Err(DomainError::Invalid(
+                "notebook name too long (max 100 chars)".into(),
+            ));
         }
         Ok(())
     }
@@ -326,17 +325,16 @@ pub mod note {
             return Err(DomainError::Invalid("note title cannot be empty".into()));
         }
         if trimmed.len() > 200 {
-            return Err(DomainError::Invalid("note title too long (max 200 chars)".into()));
+            return Err(DomainError::Invalid(
+                "note title too long (max 200 chars)".into(),
+            ));
         }
         Ok(())
     }
 
     /// Validate a note can be moved to a notebook (no circular reference possible
     /// since notebooks are one-level only).
-    pub fn can_move_to_notebook(
-        _note_id: EntityId,
-        _target_notebook_id: Option<EntityId>,
-    ) -> bool {
+    pub fn can_move_to_notebook(_note_id: EntityId, _target_notebook_id: Option<EntityId>) -> bool {
         // Notebooks are flat (one level of stacks), so no cycles possible.
         true
     }
@@ -353,7 +351,9 @@ pub mod tag {
             return Err(DomainError::Invalid("tag name cannot be empty".into()));
         }
         if trimmed.len() > 50 {
-            return Err(DomainError::Invalid("tag name too long (max 50 chars)".into()));
+            return Err(DomainError::Invalid(
+                "tag name too long (max 50 chars)".into(),
+            ));
         }
         Ok(())
     }

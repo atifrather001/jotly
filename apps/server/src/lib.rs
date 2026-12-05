@@ -29,7 +29,9 @@ pub struct AppState {
 
 impl AppState {
     pub fn memory() -> Self {
-        Self { store: Arc::new(MemoryStore::new()) }
+        Self {
+            store: Arc::new(MemoryStore::new()),
+        }
     }
     pub fn with_store(store: Arc<dyn ServerStore>) -> Self {
         Self { store }
@@ -57,10 +59,16 @@ pub fn router(state: AppState) -> Router {
         .route("/shares/shared-with-me", get(shared_with_me))
         .route("/shares/{token}", get(public_share).delete(revoke_share))
         // comments
-        .route("/notes/{note_id}/comments", get(list_comments).post(add_comment))
+        .route(
+            "/notes/{note_id}/comments",
+            get(list_comments).post(add_comment),
+        )
         .route("/comments/{id}/resolve", post(resolve_comment))
         // presence
-        .route("/collab/{note_id}/awareness", get(get_awareness).post(set_awareness))
+        .route(
+            "/collab/{note_id}/awareness",
+            get(get_awareness).post(set_awareness),
+        )
         // web clipper fallback
         .route("/clip", post(store_clip))
         .with_state(state)
@@ -76,7 +84,11 @@ struct Health {
 }
 
 async fn health() -> Json<Health> {
-    Json(Health { ok: true, service: "jotly-server", version: env!("CARGO_PKG_VERSION") })
+    Json(Health {
+        ok: true,
+        service: "jotly-server",
+        version: env!("CARGO_PKG_VERSION"),
+    })
 }
 
 // ── Errors ────────────────────────────────────────────────────────────────
@@ -91,7 +103,11 @@ impl IntoResponse for ApiError {
             StoreError::Unauthorized => StatusCode::UNAUTHORIZED,
             StoreError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        (code, Json(serde_json::json!({ "error": self.0.to_string() }))).into_response()
+        (
+            code,
+            Json(serde_json::json!({ "error": self.0.to_string() })),
+        )
+            .into_response()
     }
 }
 
@@ -136,7 +152,9 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
     use argon2::password_hash::{PasswordHash, PasswordVerifier};
     use argon2::Argon2;
     match PasswordHash::new(phc) {
-        Ok(parsed) => Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok(),
+        Ok(parsed) => Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok(),
         Err(_) => false,
     }
 }
@@ -153,7 +171,11 @@ async fn register(
     }
     let phc = hash_password(&req.password).map_err(StoreError::Storage)?;
     let user = state.store.create_user(&req.email, &phc)?;
-    Ok(Json(UserResponse { id: user.id.to_string(), email: user.email, created: user.created.to_rfc3339() }))
+    Ok(Json(UserResponse {
+        id: user.id.to_string(),
+        email: user.email,
+        created: user.created.to_rfc3339(),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -180,7 +202,11 @@ async fn login(
     // A real deployment issues a signed JWT; the self-hosted single-user mode
     // uses an opaque per-session token.
     let token = Uuid::now_v7().to_string();
-    Ok(Json(LoginResponse { ok: true, user_id: user.id.to_string(), token }))
+    Ok(Json(LoginResponse {
+        ok: true,
+        user_id: user.id.to_string(),
+        token,
+    }))
 }
 
 // ── Devices ───────────────────────────────────────────────────────────────
@@ -201,7 +227,12 @@ struct DeviceResponse {
 
 impl From<store::Device> for DeviceResponse {
     fn from(d: store::Device) -> Self {
-        Self { id: d.id.to_string(), user_id: d.user_id.to_string(), name: d.name, created: d.created.to_rfc3339() }
+        Self {
+            id: d.id.to_string(),
+            user_id: d.user_id.to_string(),
+            name: d.name,
+            created: d.created.to_rfc3339(),
+        }
     }
 }
 
@@ -223,7 +254,14 @@ async fn list_devices(
     axum::extract::Query(q): axum::extract::Query<ListDevicesQuery>,
 ) -> Result<Json<Vec<DeviceResponse>>, ApiError> {
     let user_id = Uuid::parse_str(&q.user_id).map_err(|_| ApiError(StoreError::NotFound))?;
-    Ok(Json(state.store.list_devices(user_id)?.into_iter().map(Into::into).collect()))
+    Ok(Json(
+        state
+            .store
+            .list_devices(user_id)?
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    ))
 }
 
 async fn remove_device(
@@ -278,7 +316,9 @@ async fn pull_body(
     let note = Uuid::parse_str(&note_id).map_err(|_| ApiError(StoreError::NotFound))?;
     let since = base64_decode(&req.since).map_err(|e| ApiError(StoreError::Storage(e)))?;
     let update = state.store.pull_body_update(note, &since)?;
-    Ok(Json(PullBodyResponse { update: base64_encode(&update) }))
+    Ok(Json(PullBodyResponse {
+        update: base64_encode(&update),
+    }))
 }
 
 #[derive(Serialize)]
@@ -292,7 +332,9 @@ async fn state_vector(
 ) -> Result<Json<StateVectorResponse>, ApiError> {
     let note = Uuid::parse_str(&note_id).map_err(|_| ApiError(StoreError::NotFound))?;
     let sv = state.store.body_state_vector(note)?;
-    Ok(Json(StateVectorResponse { state_vector: base64_encode(&sv) }))
+    Ok(Json(StateVectorResponse {
+        state_vector: base64_encode(&sv),
+    }))
 }
 
 // ── E2EE notes ────────────────────────────────────────────────────────────
@@ -324,7 +366,9 @@ async fn get_e2ee(
 ) -> Result<Json<E2eeResponse>, ApiError> {
     let note = Uuid::parse_str(&note_id).map_err(|_| ApiError(StoreError::NotFound))?;
     let bytes = state.store.get_e2ee_note(note)?;
-    Ok(Json(E2eeResponse { ciphertext: base64_encode(&bytes) }))
+    Ok(Json(E2eeResponse {
+        ciphertext: base64_encode(&bytes),
+    }))
 }
 
 // ── Attachments (resumable chunks) ────────────────────────────────────────
@@ -362,8 +406,15 @@ async fn get_attachment(
     Path(hash): Path<String>,
 ) -> Result<Json<AttachmentResponse>, ApiError> {
     let complete = state.store.attachment_complete(&hash)?;
-    let data = if complete { state.store.attachment(&hash)? } else { Vec::new() };
-    Ok(Json(AttachmentResponse { data: base64_encode(&data), complete }))
+    let data = if complete {
+        state.store.attachment(&hash)?
+    } else {
+        Vec::new()
+    };
+    Ok(Json(AttachmentResponse {
+        data: base64_encode(&data),
+        complete,
+    }))
 }
 
 // ── Selective sync ────────────────────────────────────────────────────────
@@ -391,7 +442,11 @@ async fn get_selective(
 ) -> Result<Json<Vec<(String, bool)>>, ApiError> {
     let user = Uuid::parse_str(&q.user_id).map_err(|_| ApiError(StoreError::NotFound))?;
     let list = state.store.selective(user)?;
-    Ok(Json(list.into_iter().map(|(id, off)| (id.to_string(), off)).collect()))
+    Ok(Json(
+        list.into_iter()
+            .map(|(id, off)| (id.to_string(), off))
+            .collect(),
+    ))
 }
 
 // ── Web clipper fallback ──────────────────────────────────────────────────
@@ -435,10 +490,15 @@ async fn store_clip(
         title: req.title,
         url: req.url,
         text,
-        clipped_at: req.clipped_at.unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+        clipped_at: req
+            .clipped_at
+            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
     })?;
     let _ = req.mode;
-    Ok(Json(ClipStored { ok: true, note_id: note_id.to_string() }))
+    Ok(Json(ClipStored {
+        ok: true,
+        note_id: note_id.to_string(),
+    }))
 }
 
 // ── base64 helpers ────────────────────────────────────────────────────────
@@ -583,7 +643,10 @@ async fn grant_access(
         id: Uuid::now_v7(),
         target_type: target_from(&req.target_type),
         target_id: target,
-        grantee_id: req.grantee_id.as_deref().and_then(|s| Uuid::parse_str(s).ok()),
+        grantee_id: req
+            .grantee_id
+            .as_deref()
+            .and_then(|s| Uuid::parse_str(s).ok()),
         grantee_email: req.grantee_email,
         role: jotly_core::ShareRole::parse(&req.role),
         created: chrono::Utc::now(),
@@ -613,7 +676,11 @@ async fn shared_with_me(
             .into_iter()
             .map(|g| GrantResponse {
                 id: g.id.to_string(),
-                target_type: if g.target_type == jotly_core::ShareTarget::Notebook { "notebook".into() } else { "note".into() },
+                target_type: if g.target_type == jotly_core::ShareTarget::Notebook {
+                    "notebook".into()
+                } else {
+                    "note".into()
+                },
                 target_id: g.target_id.to_string(),
                 role: g.role.as_str().to_string(),
                 created: g.created.to_rfc3339(),
@@ -672,7 +739,10 @@ async fn add_comment(
     let comment = jotly_core::Comment {
         id: Uuid::now_v7(),
         note_id: note,
-        parent_id: req.parent_id.as_deref().and_then(|s| Uuid::parse_str(s).ok()),
+        parent_id: req
+            .parent_id
+            .as_deref()
+            .and_then(|s| Uuid::parse_str(s).ok()),
         author: req.author,
         body: req.body,
         range_start: req.range_start,
@@ -689,7 +759,14 @@ async fn list_comments(
     Path(note_id): Path<String>,
 ) -> Result<Json<Vec<CommentResponse>>, ApiError> {
     let note = Uuid::parse_str(&note_id).map_err(|_| ApiError(StoreError::NotFound))?;
-    Ok(Json(state.store.list_comments(note)?.into_iter().map(Into::into).collect()))
+    Ok(Json(
+        state
+            .store
+            .list_comments(note)?
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    ))
 }
 
 #[derive(Deserialize)]

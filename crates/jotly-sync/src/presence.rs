@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use jotly_core::Presence;
@@ -32,12 +31,22 @@ impl PresenceStore {
     pub fn update(&self, mut p: Presence) {
         p.last_seen_ms = chrono::Utc::now().timestamp_millis() as u64;
         let mut map = self.inner.lock().unwrap();
-        map.insert((p.note_id, p.client_id), Entry { presence: p, seen: Instant::now() });
+        map.insert(
+            (p.note_id, p.client_id),
+            Entry {
+                presence: p,
+                seen: Instant::now(),
+            },
+        );
     }
 
     /// Remove a client's presence (e.g. on disconnect).
     pub fn remove(&self, note_id: Uuid, client_id: u64) -> Option<Presence> {
-        self.inner.lock().unwrap().remove(&(note_id, client_id)).map(|e| e.presence)
+        self.inner
+            .lock()
+            .unwrap()
+            .remove(&(note_id, client_id))
+            .map(|e| e.presence)
     }
 
     /// Snapshot the active presences for a note, dropping stale entries.
@@ -61,7 +70,10 @@ pub struct Coalescer {
 
 impl Coalescer {
     pub fn new(window_ms: u64) -> Self {
-        Self { window_ms, last_flush: None }
+        Self {
+            window_ms,
+            last_flush: None,
+        }
     }
 
     /// Whether enough time has passed to flush.

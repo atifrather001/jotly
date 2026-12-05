@@ -1,6 +1,6 @@
 import { createSignal, Show } from 'solid-js';
 import { useApp } from '../stores/app';
-import { t, setLocale } from '../i18n';
+import { t } from '../i18n';
 
 const ONBOARDED_KEY = 'jotly.onboarded';
 

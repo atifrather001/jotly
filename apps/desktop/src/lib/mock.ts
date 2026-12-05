@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- browser-only dev mock of the Tauri backend; rows are loosely typed on purpose */
 // In-browser demo backend. Mirrors the Tauri command surface closely enough
 // for development and UI tests. Never used inside the desktop app.
 
@@ -21,7 +22,7 @@ interface Db {
 const KEY = 'jotly-demo-db-v1';
 const now = () => new Date().toISOString();
 const uid = () =>
-  (crypto as any).randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2) + Date.now().toString(16);
+  'randomUUID' in crypto ? crypto.randomUUID() : Math.random().toString(16).slice(2) + Date.now().toString(16);
 
 function seed(): Db {
   const t = now();

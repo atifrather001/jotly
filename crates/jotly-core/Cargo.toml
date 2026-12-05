@@ -11,6 +11,6 @@ uuid = { version = "1.10", default-features = false, features = ["v7", "serde"] 
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
 thiserror = "1"
 tracing = { version = "0.1", default-features = false }
-rusqlite = { version = "0.33", default-features = false }
+rusqlite = { version = "0.43", default-features = false }
 
 [dev-dependencies]

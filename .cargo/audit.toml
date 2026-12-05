@@ -1,0 +1,31 @@
+# cargo-audit configuration (read by `cargo audit` in CI).
+#
+# Real vulnerabilities must be fixed by upgrading, never ignored here.
+# The entries below are "unmaintained" notices only: there is no patched
+# version to move to, and none of them reports an exploitable bug. Review
+# this list whenever dependencies are upgraded and drop entries that no
+# longer apply.
+
+[advisories]
+ignore = [
+    # chrono: used directly across the workspace for timestamps. No
+    # successor crate yet; revisit when the ecosystem moves (e.g. jiff).
+    "RUSTSEC-2026-0543",
+    # derivative, zbus_names, zvariant, zvariant_derive: pulled in by zbus
+    # (Linux D-Bus, via the keyring crate in jotly-crypto and via Tauri).
+    # Only used on Linux; fixed when keyring/Tauri update their zbus.
+    "RUSTSEC-2024-0388",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0372",
+    # instant: transitive (timer shim for older async crates).
+    "RUSTSEC-2024-0384",
+    # smallstr: transitive via the CRDT library used by jotly-sync and
+    # jotly-folder-sync.
+    "RUSTSEC-2026-0215",
+    # ttf-parser: transitive via pdf-extract / OCR font handling in jotly-ocr.
+    "RUSTSEC-2026-0192",
+    # unsafe-libyaml: via serde_yaml, used only to parse Markdown front
+    # matter on import. Candidate to replace with serde_yaml_ng later.
+    "RUSTSEC-2024-0449",
+]

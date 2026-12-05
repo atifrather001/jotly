@@ -3,22 +3,21 @@
 //! All writes go through jotly-core on a single writer task; reads use a
 //! connection pool. This crate owns the physical schema.
 
-pub mod blob;
 pub mod backup;
+pub mod blob;
 
+pub use backup::{create_backup, list_backups, logical_content_hash, prune_backups, BackupFile};
 pub use blob::{BlobStore, StoredBlob};
-pub use backup::{BackupFile, create_backup, list_backups, prune_backups, logical_content_hash};
 
 use chrono::{DateTime, TimeZone, Utc};
-use rusqlite::{Connection, OpenFlags, params, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
-use tracing::{info, warn};
+use tracing::info;
 use uuid::Uuid;
 
 use jotly_core::{
-    Attachment, DomainError, DomainResult, Note, NoteLink, NoteTag, Notebook, OcrStatus,
-    Reminder, ReminderTarget, SavedSearch, SyncState, Tag, Task, TaskPriority,
+    Attachment, DomainError, DomainResult, Note, Notebook, Reminder, ReminderTarget, SavedSearch,
+    Tag, Task, TaskPriority,
 };
 
 /// Schema version. Bump for every forward-only migration.
@@ -31,10 +30,11 @@ pub fn open<P: AsRef<Path>>(path: P) -> DomainResult<Connection> {
         .map_err(|e| DomainError::Storage(e.to_string()))?;
     // The app, the reminder scheduler and folder sync open their own
     // connections: wait for a moment instead of failing when another writes.
-    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| DomainError::Storage(e.to_string()))?;
-    conn.pragma_update(None, "journal_mode", &"wal")?;
-    conn.pragma_update(None, "synchronous", &"NORMAL")?;
-    conn.pragma_update(None, "foreign_keys", &"ON")?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| DomainError::Storage(e.to_string()))?;
+    conn.pragma_update(None, "journal_mode", "wal")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
     run_migrations(&mut conn)?;
     info!("opened database at {:?} (schema v{})", path, SCHEMA_VERSION);
     Ok(conn)
@@ -47,7 +47,7 @@ fn run_migrations(conn: &mut Connection) -> DomainResult<()> {
             applied_at TEXT NOT NULL
         );",
     )?;
-    let mut applied: Vec<i32> = conn
+    let applied: Vec<i32> = conn
         .prepare("SELECT version FROM schema_migrations ORDER BY version")?
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -65,7 +65,8 @@ fn run_migrations(conn: &mut Connection) -> DomainResult<()> {
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![version, Utc::now().to_rfc3339()],
         )?;
-        tx.commit().map_err(|e| DomainError::Storage(e.to_string()))?;
+        tx.commit()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         info!("applied migration v{}", version);
     }
     Ok(())
@@ -287,45 +288,83 @@ pub fn open_readonly<P: AsRef<Path>>(path: P) -> DomainResult<Connection> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )
     .map_err(|e| DomainError::Storage(e.to_string()))?;
-    conn.pragma_update(None, "foreign_keys", &"ON")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
     Ok(conn)
 }
 
 /// Repository for notebooks.
-pub struct NotebookRepo<'a> { conn: &'a Connection }
+pub struct NotebookRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> NotebookRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, nb: &Notebook) -> DomainResult<()> {
         let id = nb.id.as_bytes();
-        self.conn.execute(
-            "INSERT INTO notebooks (id,name,stack,parent_id,color,created,updated,deleted_at)
+        self.conn
+            .execute(
+                "INSERT INTO notebooks (id,name,stack,parent_id,color,created,updated,deleted_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![
-                id, nb.name, nb.stack, nb.parent_id.map(|i| i.as_bytes().to_vec()),
-                nb.color, nb.created.to_rfc3339(), nb.updated.to_rfc3339(), nb.deleted_at.map(|d| d.to_rfc3339())
-            ],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+                params![
+                    id,
+                    nb.name,
+                    nb.stack,
+                    nb.parent_id.map(|i| i.as_bytes().to_vec()),
+                    nb.color,
+                    nb.created.to_rfc3339(),
+                    nb.updated.to_rfc3339(),
+                    nb.deleted_at.map(|d| d.to_rfc3339())
+                ],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn list(&self) -> DomainResult<Vec<Notebook>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,name,stack,parent_id,color,created,updated,deleted_at FROM notebooks ORDER BY name COLLATE NOCASE"
         )?;
-        let rows = stmt.query_map([], |row| Ok(Notebook {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice()).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            name: row.get(1)?,
-            stack: row.get(2)?,
-            parent_id: row.get::<_, Option<Vec<u8>>>(3)?.map(|b| Uuid::from_slice(&b).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))).transpose()?,
-            color: row.get(4)?,
-            created: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?.with_timezone(&Utc),
-            updated: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(6)?).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?.with_timezone(&Utc),
-            deleted_at: row.get::<_, Option<String>>(7)?.map(|s| chrono::DateTime::parse_from_rfc3339(&s).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e))).map(|d| d.with_timezone(&Utc))).transpose()?,
-        }))?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Notebook {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    name: row.get(1)?,
+                    stack: row.get(2)?,
+                    parent_id: row
+                        .get::<_, Option<Vec<u8>>>(3)?
+                        .map(|b| {
+                            Uuid::from_slice(&b)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                        })
+                        .transpose()?,
+                    color: row.get(4)?,
+                    created: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
+                        .with_timezone(&Utc),
+                    updated: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(6)?)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
+                        .with_timezone(&Utc),
+                    deleted_at: row
+                        .get::<_, Option<String>>(7)?
+                        .map(|s| {
+                            chrono::DateTime::parse_from_rfc3339(&s)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                                .map(|d| d.with_timezone(&Utc))
+                        })
+                        .transpose()?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn delete(&self, id: Uuid) -> DomainResult<()> {
-        self.conn.execute("DELETE FROM notebooks WHERE id = ?1", params![id.as_bytes()])
+        self.conn
+            .execute(
+                "DELETE FROM notebooks WHERE id = ?1",
+                params![id.as_bytes()],
+            )
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
@@ -348,19 +387,25 @@ impl<'a> NotebookRepo<'a> {
 
     /// Soft-delete a notebook (sets deleted_at). Returns false if not found.
     pub fn soft_delete(&self, id: Uuid) -> DomainResult<bool> {
-        let n = self.conn.execute(
-            "UPDATE notebooks SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
-            params![id.as_bytes(), Utc::now().to_rfc3339()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        let n = self
+            .conn
+            .execute(
+                "UPDATE notebooks SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+                params![id.as_bytes(), Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(n > 0)
     }
 
     /// Restore a soft-deleted notebook. Returns false if not found or not deleted.
     pub fn restore(&self, id: Uuid) -> DomainResult<bool> {
-        let n = self.conn.execute(
-            "UPDATE notebooks SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
-            params![id.as_bytes()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        let n = self
+            .conn
+            .execute(
+                "UPDATE notebooks SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+                params![id.as_bytes()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(n > 0)
     }
 
@@ -372,135 +417,224 @@ impl<'a> NotebookRepo<'a> {
             "SELECT id,name,stack,parent_id,color,created,updated,deleted_at FROM notebooks WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE"
         };
         let mut stmt = self.conn.prepare(query)?;
-        let rows = stmt.query_map([], |row| Ok(Notebook {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice()).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            name: row.get(1)?,
-            stack: row.get(2)?,
-            parent_id: row.get::<_, Option<Vec<u8>>>(3)?.map(|b| Uuid::from_slice(&b).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))).transpose()?,
-            color: row.get(4)?,
-            created: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?.with_timezone(&Utc),
-            updated: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(6)?).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?.with_timezone(&Utc),
-            deleted_at: row.get::<_, Option<String>>(7)?.map(|s| chrono::DateTime::parse_from_rfc3339(&s).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e))).map(|d| d.with_timezone(&Utc))).transpose()?,
-        }))?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Notebook {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    name: row.get(1)?,
+                    stack: row.get(2)?,
+                    parent_id: row
+                        .get::<_, Option<Vec<u8>>>(3)?
+                        .map(|b| {
+                            Uuid::from_slice(&b)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                        })
+                        .transpose()?,
+                    color: row.get(4)?,
+                    created: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
+                        .with_timezone(&Utc),
+                    updated: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(6)?)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
+                        .with_timezone(&Utc),
+                    deleted_at: row
+                        .get::<_, Option<String>>(7)?
+                        .map(|s| {
+                            chrono::DateTime::parse_from_rfc3339(&s)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                                .map(|d| d.with_timezone(&Utc))
+                        })
+                        .transpose()?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
 }
 
 /// Repository for tags.
-pub struct TagRepo<'a> { conn: &'a Connection }
+pub struct TagRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> TagRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, tag: &Tag) -> DomainResult<()> {
         let id = tag.id.as_bytes();
-        self.conn.execute(
-            "INSERT INTO tags (id,name,parent_id,color,created,updated,deleted_at)
+        self.conn
+            .execute(
+                "INSERT INTO tags (id,name,parent_id,color,created,updated,deleted_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![
-                id, tag.name, tag.parent_id.map(|i| i.as_bytes().to_vec()),
-                tag.color, tag.created.to_rfc3339(), tag.updated.to_rfc3339(), tag.deleted_at.map(|d| d.to_rfc3339())
-            ],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+                params![
+                    id,
+                    tag.name,
+                    tag.parent_id.map(|i| i.as_bytes().to_vec()),
+                    tag.color,
+                    tag.created.to_rfc3339(),
+                    tag.updated.to_rfc3339(),
+                    tag.deleted_at.map(|d| d.to_rfc3339())
+                ],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn list(&self) -> DomainResult<Vec<Tag>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,name,parent_id,color,created,updated,deleted_at FROM tags WHERE deleted_at IS NULL ORDER BY name COLLATE NOCASE"
         )?;
-        let rows = stmt.query_map([], |row| Ok(Tag {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice()).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            name: row.get(1)?,
-            parent_id: row.get::<_, Option<Vec<u8>>>(2)?.map(|b| Uuid::from_slice(&b).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))).transpose()?,
-            color: row.get(3)?,
-            created: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(4)?).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?.with_timezone(&Utc),
-            updated: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?.with_timezone(&Utc),
-            deleted_at: row.get::<_, Option<String>>(6)?.map(|s| chrono::DateTime::parse_from_rfc3339(&s).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e))).map(|d| d.with_timezone(&Utc))).transpose()?,
-        }))?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Tag {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    name: row.get(1)?,
+                    parent_id: row
+                        .get::<_, Option<Vec<u8>>>(2)?
+                        .map(|b| {
+                            Uuid::from_slice(&b)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                        })
+                        .transpose()?,
+                    color: row.get(3)?,
+                    created: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(4)?)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
+                        .with_timezone(&Utc),
+                    updated: chrono::DateTime::parse_from_rfc3339(&row.get::<_, String>(5)?)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
+                        .with_timezone(&Utc),
+                    deleted_at: row
+                        .get::<_, Option<String>>(6)?
+                        .map(|s| {
+                            chrono::DateTime::parse_from_rfc3339(&s)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                                .map(|d| d.with_timezone(&Utc))
+                        })
+                        .transpose()?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn update(&self, tag: &Tag) -> DomainResult<()> {
-        self.conn.execute(
-            "UPDATE tags SET name=?2,parent_id=?3,color=?4,updated=?5 WHERE id=?1",
-            params![tag.id.as_bytes(), tag.name, tag.parent_id.map(|i| i.as_bytes().to_vec()), tag.color, tag.updated.to_rfc3339()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "UPDATE tags SET name=?2,parent_id=?3,color=?4,updated=?5 WHERE id=?1",
+                params![
+                    tag.id.as_bytes(),
+                    tag.name,
+                    tag.parent_id.map(|i| i.as_bytes().to_vec()),
+                    tag.color,
+                    tag.updated.to_rfc3339()
+                ],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn soft_delete(&self, id: Uuid) -> DomainResult<bool> {
-        let n = self.conn.execute(
-            "UPDATE tags SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
-            params![id.as_bytes(), Utc::now().to_rfc3339()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        let n = self
+            .conn
+            .execute(
+                "UPDATE tags SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
+                params![id.as_bytes(), Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(n > 0)
     }
     pub fn restore(&self, id: Uuid) -> DomainResult<bool> {
-        let n = self.conn.execute(
-            "UPDATE tags SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
-            params![id.as_bytes()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        let n = self
+            .conn
+            .execute(
+                "UPDATE tags SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+                params![id.as_bytes()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(n > 0)
     }
 }
 
 /// Repository for note <-> tag assignments.
-pub struct NoteTagRepo<'a> { conn: &'a Connection }
+pub struct NoteTagRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> NoteTagRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn add(&self, note_id: Uuid, tag_id: Uuid) -> DomainResult<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO note_tags (note_id, tag_id) VALUES (?1, ?2)",
-            params![note_id.as_bytes(), tag_id.as_bytes()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO note_tags (note_id, tag_id) VALUES (?1, ?2)",
+                params![note_id.as_bytes(), tag_id.as_bytes()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn remove(&self, note_id: Uuid, tag_id: Uuid) -> DomainResult<()> {
-        self.conn.execute(
-            "DELETE FROM note_tags WHERE note_id = ?1 AND tag_id = ?2",
-            params![note_id.as_bytes(), tag_id.as_bytes()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "DELETE FROM note_tags WHERE note_id = ?1 AND tag_id = ?2",
+                params![note_id.as_bytes(), tag_id.as_bytes()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn set_for_note(&self, note_id: Uuid, tag_ids: &[Uuid]) -> DomainResult<()> {
-        self.conn.execute(
-            "DELETE FROM note_tags WHERE note_id = ?1",
-            params![note_id.as_bytes()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "DELETE FROM note_tags WHERE note_id = ?1",
+                params![note_id.as_bytes()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         for tag_id in tag_ids {
-            self.conn.execute(
-                "INSERT OR IGNORE INTO note_tags (note_id, tag_id) VALUES (?1, ?2)",
-                params![note_id.as_bytes(), tag_id.as_bytes()],
-            ).map_err(|e| DomainError::Storage(e.to_string()))?;
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO note_tags (note_id, tag_id) VALUES (?1, ?2)",
+                    params![note_id.as_bytes(), tag_id.as_bytes()],
+                )
+                .map_err(|e| DomainError::Storage(e.to_string()))?;
         }
         Ok(())
     }
     pub fn tags_for_note(&self, note_id: Uuid) -> DomainResult<Vec<Uuid>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT tag_id FROM note_tags WHERE note_id = ?1"
-        )?;
-        let rows = stmt.query_map(params![note_id.as_bytes()], |row| {
-            Ok(Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?)
-        })?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT tag_id FROM note_tags WHERE note_id = ?1")?;
+        let rows = stmt
+            .query_map(params![note_id.as_bytes()], |row| {
+                Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn notes_for_tag(&self, tag_id: Uuid) -> DomainResult<Vec<Uuid>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT note_id FROM note_tags WHERE tag_id = ?1"
-        )?;
-        let rows = stmt.query_map(params![tag_id.as_bytes()], |row| {
-            Ok(Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?)
-        })?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT note_id FROM note_tags WHERE tag_id = ?1")?;
+        let rows = stmt
+            .query_map(params![tag_id.as_bytes()], |row| {
+                Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
 }
 
 /// Repository for note links ([[-style wikilinks]]).
-pub struct NoteLinkRepo<'a> { conn: &'a Connection }
+pub struct NoteLinkRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> NoteLinkRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn add(&self, from_note: Uuid, to_note: Uuid) -> DomainResult<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO note_links (from_note, to_note, created) VALUES (?1, ?2, ?3)",
@@ -509,22 +643,28 @@ impl<'a> NoteLinkRepo<'a> {
         Ok(())
     }
     pub fn backlinks_for(&self, note_id: Uuid) -> DomainResult<Vec<Uuid>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT from_note FROM note_links WHERE to_note = ?1"
-        )?;
-        let rows = stmt.query_map(params![note_id.as_bytes()], |row| {
-            Ok(Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?)
-        })?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT from_note FROM note_links WHERE to_note = ?1")?;
+        let rows = stmt
+            .query_map(params![note_id.as_bytes()], |row| {
+                Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
 }
 
 /// Repository for attachments (metadata rows; bytes live in the BlobStore).
-pub struct AttachmentRepo<'a> { conn: &'a Connection }
+pub struct AttachmentRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> AttachmentRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, a: &Attachment) -> DomainResult<()> {
         self.conn.execute(
             "INSERT INTO attachments (id,note_id,hash,mime,size,filename,ocr_text,ocr_status,created)
@@ -540,9 +680,10 @@ impl<'a> AttachmentRepo<'a> {
     pub fn list_for_note(&self, note_id: Uuid) -> DomainResult<Vec<Attachment>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,note_id,hash,mime,size,filename,ocr_text,ocr_status,created
-             FROM attachments WHERE note_id = ?1 ORDER BY created"
+             FROM attachments WHERE note_id = ?1 ORDER BY created",
         )?;
-        let rows = stmt.query_map(params![note_id.as_bytes()], map_attachment)?
+        let rows = stmt
+            .query_map(params![note_id.as_bytes()], map_attachment)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
@@ -550,9 +691,10 @@ impl<'a> AttachmentRepo<'a> {
     pub fn list_all(&self) -> DomainResult<Vec<Attachment>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,note_id,hash,mime,size,filename,ocr_text,ocr_status,created
-             FROM attachments ORDER BY created"
+             FROM attachments ORDER BY created",
         )?;
-        let rows = stmt.query_map([], map_attachment)?
+        let rows = stmt
+            .query_map([], map_attachment)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
@@ -560,22 +702,34 @@ impl<'a> AttachmentRepo<'a> {
     pub fn pending_ocr(&self) -> DomainResult<Vec<Attachment>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,note_id,hash,mime,size,filename,ocr_text,ocr_status,created
-             FROM attachments WHERE ocr_status = 'pending' ORDER BY created"
+             FROM attachments WHERE ocr_status = 'pending' ORDER BY created",
         )?;
-        let rows = stmt.query_map([], map_attachment)?
+        let rows = stmt
+            .query_map([], map_attachment)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
-    pub fn set_ocr(&self, id: Uuid, status: jotly_core::OcrStatus, text: Option<&str>) -> DomainResult<()> {
-        self.conn.execute(
-            "UPDATE attachments SET ocr_status = ?2, ocr_text = ?3 WHERE id = ?1",
-            params![id.as_bytes(), ocr_status_str(status), text],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+    pub fn set_ocr(
+        &self,
+        id: Uuid,
+        status: jotly_core::OcrStatus,
+        text: Option<&str>,
+    ) -> DomainResult<()> {
+        self.conn
+            .execute(
+                "UPDATE attachments SET ocr_status = ?2, ocr_text = ?3 WHERE id = ?1",
+                params![id.as_bytes(), ocr_status_str(status), text],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn delete_for_note(&self, note_id: Uuid) -> DomainResult<()> {
-        self.conn.execute("DELETE FROM attachments WHERE note_id = ?1", params![note_id.as_bytes()])
+        self.conn
+            .execute(
+                "DELETE FROM attachments WHERE note_id = ?1",
+                params![note_id.as_bytes()],
+            )
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
@@ -584,21 +738,31 @@ impl<'a> AttachmentRepo<'a> {
         let like = format!("%{}%", needle.replace('%', "%%").replace('_', "\\_"));
         let mut stmt = self.conn.prepare(
             "SELECT id,note_id,ocr_text FROM attachments
-             WHERE ocr_text IS NOT NULL AND ocr_text LIKE ?1 ESCAPE '\\' LIMIT 100"
+             WHERE ocr_text IS NOT NULL AND ocr_text LIKE ?1 ESCAPE '\\' LIMIT 100",
         )?;
-        let rows = stmt.query_map(params![like], |row| {
-            let id = Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-            let note_id = row.get::<_, Option<Vec<u8>>>(1)?
-                .map(|b| Uuid::from_slice(&b).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e))))
-                .transpose()?;
-            Ok((id, note_id, row.get::<_, String>(2)?))
-        })?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![like], |row| {
+                let id = Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+                let note_id = row
+                    .get::<_, Option<Vec<u8>>>(1)?
+                    .map(|b| {
+                        Uuid::from_slice(&b)
+                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                    })
+                    .transpose()?;
+                Ok((id, note_id, row.get::<_, String>(2)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn total_size(&self) -> DomainResult<u64> {
-        let sum: i64 = self.conn.query_row("SELECT COALESCE(SUM(size),0) FROM attachments", [], |r| r.get(0))?;
+        let sum: i64 =
+            self.conn
+                .query_row("SELECT COALESCE(SUM(size),0) FROM attachments", [], |r| {
+                    r.get(0)
+                })?;
         Ok(sum as u64)
     }
 }
@@ -625,8 +789,12 @@ fn map_attachment(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attachment> {
     Ok(Attachment {
         id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-        note_id: row.get::<_, Option<Vec<u8>>>(1)?
-            .map(|b| Uuid::from_slice(&b).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e))))
+        note_id: row
+            .get::<_, Option<Vec<u8>>>(1)?
+            .map(|b| {
+                Uuid::from_slice(&b)
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+            })
             .transpose()?,
         hash: row.get(2)?,
         mime: row.get(3)?,
@@ -639,9 +807,13 @@ fn map_attachment(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attachment> {
 }
 
 /// Repository for notes.
-pub struct NoteRepo<'a> { conn: &'a Connection }
+pub struct NoteRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> NoteRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, note: &Note) -> DomainResult<()> {
         self.conn.execute(
             "INSERT INTO notes (id,notebook_id,title,body_ydoc,body_text,created,updated,pinned,encrypted,source_url,location,deleted_at)
@@ -661,20 +833,35 @@ impl<'a> NoteRepo<'a> {
         let mut stmt = self.conn.prepare(
             "SELECT id,notebook_id,title,body_ydoc,body_text,created,updated,pinned,encrypted,source_url,location,deleted_at FROM notes WHERE id = ?1"
         )?;
-        let row = stmt.query_row(params![id.as_bytes()], |row| Ok(Note {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice()).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            notebook_id: row.get::<_, Option<Vec<u8>>>(1)?.map(|b| Uuid::from_slice(&b).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))).transpose()?,
-            title: row.get(2)?,
-            body_ydoc: row.get(3)?,
-            body_text: row.get(4)?,
-            created: parse_ts(row.get::<_, String>(5)?)?,
-            updated: parse_ts(row.get::<_, String>(6)?)?,
-            pinned: row.get::<_, i32>(7)? != 0,
-            encrypted: row.get::<_, i32>(8)? != 0,
-            source_url: row.get(9)?,
-            location: row.get(10)?,
-            deleted_at: row.get::<_, Option<String>>(11)?.map(|s| parse_ts(s)).transpose()?,
-        })).optional().map_err(|e| DomainError::Storage(e.to_string()))?;
+        let row = stmt
+            .query_row(params![id.as_bytes()], |row| {
+                Ok(Note {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    notebook_id: row
+                        .get::<_, Option<Vec<u8>>>(1)?
+                        .map(|b| {
+                            Uuid::from_slice(&b)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                        })
+                        .transpose()?,
+                    title: row.get(2)?,
+                    body_ydoc: row.get(3)?,
+                    body_text: row.get(4)?,
+                    created: parse_ts(row.get::<_, String>(5)?)?,
+                    updated: parse_ts(row.get::<_, String>(6)?)?,
+                    pinned: row.get::<_, i32>(7)? != 0,
+                    encrypted: row.get::<_, i32>(8)? != 0,
+                    source_url: row.get(9)?,
+                    location: row.get(10)?,
+                    deleted_at: row
+                        .get::<_, Option<String>>(11)?
+                        .map(parse_ts)
+                        .transpose()?,
+                })
+            })
+            .optional()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(row)
     }
     pub fn list(&self) -> DomainResult<Vec<Note>> {
@@ -682,7 +869,9 @@ impl<'a> NoteRepo<'a> {
             "SELECT id,notebook_id,title,body_ydoc,body_text,created,updated,pinned,encrypted,source_url,location,deleted_at
              FROM notes WHERE deleted_at IS NULL ORDER BY pinned DESC, updated DESC"
         )?;
-        let rows = stmt.query_map([], map_note)?.collect::<rusqlite::Result<Vec<_>>>()
+        let rows = stmt
+            .query_map([], map_note)?
+            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
@@ -695,25 +884,31 @@ impl<'a> NoteRepo<'a> {
         Ok(())
     }
     pub fn soft_delete(&self, id: Uuid) -> DomainResult<()> {
-        self.conn.execute(
-            "UPDATE notes SET deleted_at = ?2 WHERE id = ?1",
-            params![id.as_bytes(), Utc::now().to_rfc3339()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "UPDATE notes SET deleted_at = ?2 WHERE id = ?1",
+                params![id.as_bytes(), Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
 
     /// Restore a soft-deleted note. Returns false if not found or not deleted.
     pub fn restore(&self, id: Uuid) -> DomainResult<bool> {
-        let n = self.conn.execute(
-            "UPDATE notes SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
-            params![id.as_bytes()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        let n = self
+            .conn
+            .execute(
+                "UPDATE notes SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
+                params![id.as_bytes()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(n > 0)
     }
 
     /// Permanently delete a note (hard delete).
     pub fn hard_delete(&self, id: Uuid) -> DomainResult<()> {
-        self.conn.execute("DELETE FROM notes WHERE id = ?1", params![id.as_bytes()])
+        self.conn
+            .execute("DELETE FROM notes WHERE id = ?1", params![id.as_bytes()])
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
@@ -724,7 +919,9 @@ impl<'a> NoteRepo<'a> {
             "SELECT id,notebook_id,title,body_ydoc,body_text,created,updated,pinned,encrypted,source_url,location,deleted_at
              FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"
         )?;
-        let rows = stmt.query_map([], map_note)?.collect::<rusqlite::Result<Vec<_>>>()
+        let rows = stmt
+            .query_map([], map_note)?
+            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
@@ -739,7 +936,9 @@ impl<'a> NoteRepo<'a> {
              FROM notes WHERE deleted_at IS NULL ORDER BY pinned DESC, updated DESC"
         };
         let mut stmt = self.conn.prepare(query)?;
-        let rows = stmt.query_map([], map_note)?.collect::<rusqlite::Result<Vec<_>>>()
+        let rows = stmt
+            .query_map([], map_note)?
+            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
@@ -753,7 +952,8 @@ impl<'a> NoteRepo<'a> {
              WHERE notes_fts MATCH ?1 AND n.deleted_at IS NULL
              ORDER BY n.updated DESC LIMIT ?2"
         )?;
-        let rows = stmt.query_map(params![query, limit], map_note)?
+        let rows = stmt
+            .query_map(params![query, limit], map_note)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
@@ -762,8 +962,15 @@ impl<'a> NoteRepo<'a> {
 
 fn map_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
-        id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice()).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-        notebook_id: row.get::<_, Option<Vec<u8>>>(1)?.map(|b| Uuid::from_slice(&b).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))).transpose()?,
+        id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+        notebook_id: row
+            .get::<_, Option<Vec<u8>>>(1)?
+            .map(|b| {
+                Uuid::from_slice(&b)
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+            })
+            .transpose()?,
         title: row.get(2)?,
         body_ydoc: row.get(3)?,
         body_text: row.get(4)?,
@@ -773,7 +980,10 @@ fn map_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
         encrypted: row.get::<_, i32>(8)? != 0,
         source_url: row.get(9)?,
         location: row.get(10)?,
-        deleted_at: row.get::<_, Option<String>>(11)?.map(|s| parse_ts(s)).transpose()?,
+        deleted_at: row
+            .get::<_, Option<String>>(11)?
+            .map(parse_ts)
+            .transpose()?,
     })
 }
 
@@ -784,9 +994,13 @@ fn parse_ts(s: String) -> rusqlite::Result<chrono::DateTime<chrono::Utc>> {
 }
 
 /// Repository for saved searches.
-pub struct SavedSearchRepo<'a> { conn: &'a Connection }
+pub struct SavedSearchRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> SavedSearchRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, s: &SavedSearch) -> DomainResult<()> {
         self.conn.execute(
             "INSERT INTO saved_searches (id,name,query,created,updated) VALUES (?1,?2,?3,?4,?5)",
@@ -796,28 +1010,38 @@ impl<'a> SavedSearchRepo<'a> {
     }
     pub fn list(&self) -> DomainResult<Vec<SavedSearch>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,name,query,created,updated FROM saved_searches ORDER BY name COLLATE NOCASE"
+            "SELECT id,name,query,created,updated FROM saved_searches ORDER BY name COLLATE NOCASE",
         )?;
-        let rows = stmt.query_map([], |row| Ok(SavedSearch {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            name: row.get(1)?,
-            query: row.get(2)?,
-            created: parse_ts(row.get::<_, String>(3)?)?,
-            updated: parse_ts(row.get::<_, String>(4)?)?,
-        }))?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(SavedSearch {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    name: row.get(1)?,
+                    query: row.get(2)?,
+                    created: parse_ts(row.get::<_, String>(3)?)?,
+                    updated: parse_ts(row.get::<_, String>(4)?)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn update(&self, s: &SavedSearch) -> DomainResult<()> {
-        self.conn.execute(
-            "UPDATE saved_searches SET name=?2,query=?3,updated=?4 WHERE id=?1",
-            params![s.id.as_bytes(), s.name, s.query, s.updated.to_rfc3339()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "UPDATE saved_searches SET name=?2,query=?3,updated=?4 WHERE id=?1",
+                params![s.id.as_bytes(), s.name, s.query, s.updated.to_rfc3339()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn delete(&self, id: Uuid) -> DomainResult<()> {
-        self.conn.execute("DELETE FROM saved_searches WHERE id = ?1", params![id.as_bytes()])
+        self.conn
+            .execute(
+                "DELETE FROM saved_searches WHERE id = ?1",
+                params![id.as_bytes()],
+            )
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
@@ -826,9 +1050,13 @@ impl<'a> SavedSearchRepo<'a> {
 // ── Tasks / reminders / templates ─────────────────────────────────────────
 
 /// Repository for tasks.
-pub struct TaskRepo<'a> { conn: &'a Connection }
+pub struct TaskRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> TaskRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, t: &Task) -> DomainResult<()> {
         self.conn.execute(
             "INSERT INTO tasks (id,note_id,title,done,due_at,remind_at,repeat_rule,priority,assignee,created,updated,deleted_at)
@@ -847,7 +1075,9 @@ impl<'a> TaskRepo<'a> {
             "SELECT id,note_id,title,done,due_at,remind_at,repeat_rule,priority,assignee,created,updated,deleted_at
              FROM tasks WHERE deleted_at IS NULL ORDER BY done ASC, COALESCE(due_at,'9999') ASC"
         )?;
-        let rows = stmt.query_map([], map_task)?.collect::<rusqlite::Result<Vec<_>>>()
+        let rows = stmt
+            .query_map([], map_task)?
+            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
@@ -872,15 +1102,19 @@ impl<'a> TaskRepo<'a> {
                  OR (?1 IS NOT NULL AND ?2 IS NULL AND due_at >= ?1))
              ORDER BY due_at ASC"
         )?;
-        let rows = stmt.query_map(params![lo, hi], map_task)?.collect::<rusqlite::Result<Vec<_>>>()
+        let rows = stmt
+            .query_map(params![lo, hi], map_task)?
+            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn toggle_done(&self, id: Uuid, done: bool) -> DomainResult<()> {
-        self.conn.execute(
-            "UPDATE tasks SET done = ?2, updated = ?3 WHERE id = ?1",
-            params![id.as_bytes(), done as i32, Utc::now().to_rfc3339()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "UPDATE tasks SET done = ?2, updated = ?3 WHERE id = ?1",
+                params![id.as_bytes(), done as i32, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn update(&self, t: &Task) -> DomainResult<()> {
@@ -895,27 +1129,41 @@ impl<'a> TaskRepo<'a> {
         Ok(())
     }
     pub fn soft_delete(&self, id: Uuid) -> DomainResult<()> {
-        self.conn.execute(
-            "UPDATE tasks SET deleted_at = ?2 WHERE id = ?1",
-            params![id.as_bytes(), Utc::now().to_rfc3339()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "UPDATE tasks SET deleted_at = ?2 WHERE id = ?1",
+                params![id.as_bytes(), Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
 }
 
 fn priority_str(p: TaskPriority) -> &'static str {
-    match p { TaskPriority::Low => "low", TaskPriority::Normal => "normal", TaskPriority::High => "high" }
+    match p {
+        TaskPriority::Low => "low",
+        TaskPriority::Normal => "normal",
+        TaskPriority::High => "high",
+    }
 }
 fn parse_priority(s: &str) -> TaskPriority {
-    match s { "low" => TaskPriority::Low, "high" => TaskPriority::High, _ => TaskPriority::Normal }
+    match s {
+        "low" => TaskPriority::Low,
+        "high" => TaskPriority::High,
+        _ => TaskPriority::Normal,
+    }
 }
 
 fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     Ok(Task {
         id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-        note_id: row.get::<_, Option<Vec<u8>>>(1)?
-            .map(|b| Uuid::from_slice(&b).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e))))
+        note_id: row
+            .get::<_, Option<Vec<u8>>>(1)?
+            .map(|b| {
+                Uuid::from_slice(&b)
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+            })
             .transpose()?,
         title: row.get(2)?,
         done: row.get::<_, i32>(3)? != 0,
@@ -926,44 +1174,66 @@ fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         assignee: row.get(8)?,
         created: parse_ts(row.get::<_, String>(9)?)?,
         updated: parse_ts(row.get::<_, String>(10)?)?,
-        deleted_at: row.get::<_, Option<String>>(11)?.map(parse_ts).transpose()?,
+        deleted_at: row
+            .get::<_, Option<String>>(11)?
+            .map(parse_ts)
+            .transpose()?,
     })
 }
 
 /// Repository for reminders.
-pub struct ReminderRepo<'a> { conn: &'a Connection }
+pub struct ReminderRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> ReminderRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, r: &Reminder) -> DomainResult<()> {
-        let tt = match r.target_type { ReminderTarget::Note => "note", ReminderTarget::Task => "task" };
-        self.conn.execute(
-            "INSERT INTO reminders (id,target_type,target_id,fire_at,fired,snoozed_until)
+        let tt = match r.target_type {
+            ReminderTarget::Note => "note",
+            ReminderTarget::Task => "task",
+        };
+        self.conn
+            .execute(
+                "INSERT INTO reminders (id,target_type,target_id,fire_at,fired,snoozed_until)
              VALUES (?1,?2,?3,?4,?5,?6)",
-            params![
-                r.id.as_bytes(), tt, r.target_id.as_bytes(), r.fire_at.to_rfc3339(),
-                r.fired as i32, r.snoozed_until.map(|d| d.to_rfc3339())
-            ],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+                params![
+                    r.id.as_bytes(),
+                    tt,
+                    r.target_id.as_bytes(),
+                    r.fire_at.to_rfc3339(),
+                    r.fired as i32,
+                    r.snoozed_until.map(|d| d.to_rfc3339())
+                ],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     pub fn list(&self) -> DomainResult<Vec<Reminder>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,target_type,target_id,fire_at,fired,snoozed_until FROM reminders ORDER BY fire_at"
         )?;
-        let rows = stmt.query_map([], |row| {
-            let tt = row.get::<_, String>(1)?;
-            Ok(Reminder {
-                id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                target_type: if tt == "task" { ReminderTarget::Task } else { ReminderTarget::Note },
-                target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                fire_at: parse_ts(row.get::<_, String>(3)?)?,
-                fired: row.get::<_, i32>(4)? != 0,
-                snoozed_until: row.get::<_, Option<String>>(5)?.map(parse_ts).transpose()?,
-            })
-        })?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let tt = row.get::<_, String>(1)?;
+                Ok(Reminder {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    target_type: if tt == "task" {
+                        ReminderTarget::Task
+                    } else {
+                        ReminderTarget::Note
+                    },
+                    target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    fire_at: parse_ts(row.get::<_, String>(3)?)?,
+                    fired: row.get::<_, i32>(4)? != 0,
+                    snoozed_until: row.get::<_, Option<String>>(5)?.map(parse_ts).transpose()?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     /// Reminders that are due now and not yet fired.
@@ -971,35 +1241,49 @@ impl<'a> ReminderRepo<'a> {
         let mut stmt = self.conn.prepare(
             "SELECT id,target_type,target_id,fire_at,fired,snoozed_until FROM reminders
              WHERE fired = 0 AND fire_at <= ?1 AND (snoozed_until IS NULL OR snoozed_until <= ?1)
-             ORDER BY fire_at"
+             ORDER BY fire_at",
         )?;
-        let rows = stmt.query_map(params![now.to_rfc3339()], |row| {
-            let tt = row.get::<_, String>(1)?;
-            Ok(Reminder {
-                id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                target_type: if tt == "task" { ReminderTarget::Task } else { ReminderTarget::Note },
-                target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                fire_at: parse_ts(row.get::<_, String>(3)?)?,
-                fired: row.get::<_, i32>(4)? != 0,
-                snoozed_until: row.get::<_, Option<String>>(5)?.map(parse_ts).transpose()?,
-            })
-        })?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![now.to_rfc3339()], |row| {
+                let tt = row.get::<_, String>(1)?;
+                Ok(Reminder {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    target_type: if tt == "task" {
+                        ReminderTarget::Task
+                    } else {
+                        ReminderTarget::Note
+                    },
+                    target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    fire_at: parse_ts(row.get::<_, String>(3)?)?,
+                    fired: row.get::<_, i32>(4)? != 0,
+                    snoozed_until: row.get::<_, Option<String>>(5)?.map(parse_ts).transpose()?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn mark_fired(&self, id: Uuid) -> DomainResult<()> {
-        self.conn.execute("UPDATE reminders SET fired = 1 WHERE id = ?1", params![id.as_bytes()])
+        self.conn
+            .execute(
+                "UPDATE reminders SET fired = 1 WHERE id = ?1",
+                params![id.as_bytes()],
+            )
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
 }
 
 /// Repository for templates.
-pub struct TemplateRepo<'a> { conn: &'a Connection }
+pub struct TemplateRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> TemplateRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, t: &jotly_core::Template) -> DomainResult<()> {
         let vars = serde_json::to_string(&t.variables).unwrap_or_else(|_| "[]".into());
         self.conn.execute(
@@ -1015,30 +1299,40 @@ impl<'a> TemplateRepo<'a> {
         let mut stmt = self.conn.prepare(
             "SELECT id,name,body,variables,builtin,created,updated FROM templates ORDER BY builtin DESC, name COLLATE NOCASE"
         )?;
-        let rows = stmt.query_map([], |row| {
-            let vars: String = row.get(3)?;
-            Ok(jotly_core::Template {
-                id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                name: row.get(1)?,
-                body: row.get(2)?,
-                variables: serde_json::from_str(&vars).unwrap_or_default(),
-                builtin: row.get::<_, i32>(4)? != 0,
-                created: parse_ts(row.get::<_, String>(5)?)?,
-                updated: parse_ts(row.get::<_, String>(6)?)?,
-            })
-        })?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let vars: String = row.get(3)?;
+                Ok(jotly_core::Template {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    name: row.get(1)?,
+                    body: row.get(2)?,
+                    variables: serde_json::from_str(&vars).unwrap_or_default(),
+                    builtin: row.get::<_, i32>(4)? != 0,
+                    created: parse_ts(row.get::<_, String>(5)?)?,
+                    updated: parse_ts(row.get::<_, String>(6)?)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn delete(&self, id: Uuid) -> DomainResult<()> {
-        self.conn.execute("DELETE FROM templates WHERE id = ?1 AND builtin = 0", params![id.as_bytes()])
+        self.conn
+            .execute(
+                "DELETE FROM templates WHERE id = ?1 AND builtin = 0",
+                params![id.as_bytes()],
+            )
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
     /// Seed the 20 built-in templates if none are present.
     pub fn seed_builtins(&self) -> DomainResult<usize> {
-        let existing: i64 = self.conn.query_row("SELECT COUNT(*) FROM templates WHERE builtin = 1", [], |r| r.get(0))?;
+        let existing: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM templates WHERE builtin = 1",
+            [],
+            |r| r.get(0),
+        )?;
         if existing > 0 {
             return Ok(0);
         }
@@ -1069,9 +1363,13 @@ impl<'a> TemplateRepo<'a> {
 }
 
 /// Repository for note version snapshots (history).
-pub struct NoteVersionRepo<'a> { conn: &'a Connection }
+pub struct NoteVersionRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> NoteVersionRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, v: &jotly_core::NoteVersion) -> DomainResult<()> {
         self.conn.execute(
             "INSERT INTO note_versions (id,note_id,snapshot,created,author) VALUES (?1,?2,?3,?4,?5)",
@@ -1085,37 +1383,42 @@ impl<'a> NoteVersionRepo<'a> {
     pub fn list_for_note(&self, note_id: Uuid) -> DomainResult<Vec<jotly_core::NoteVersion>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,note_id,snapshot,created,author FROM note_versions
-             WHERE note_id = ?1 ORDER BY created DESC"
+             WHERE note_id = ?1 ORDER BY created DESC",
         )?;
-        let rows = stmt.query_map(params![note_id.as_bytes()], |row| {
-            Ok(jotly_core::NoteVersion {
-                id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                note_id: Uuid::from_slice(row.get::<_, Vec<u8>>(1)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                snapshot: row.get(2)?,
-                created: parse_ts(row.get::<_, String>(3)?)?,
-                author: row.get(4)?,
-            })
-        })?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![note_id.as_bytes()], |row| {
+                Ok(jotly_core::NoteVersion {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    note_id: Uuid::from_slice(row.get::<_, Vec<u8>>(1)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    snapshot: row.get(2)?,
+                    created: parse_ts(row.get::<_, String>(3)?)?,
+                    author: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn get(&self, id: Uuid) -> DomainResult<Option<jotly_core::NoteVersion>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id,note_id,snapshot,created,author FROM note_versions WHERE id = ?1"
+            "SELECT id,note_id,snapshot,created,author FROM note_versions WHERE id = ?1",
         )?;
-        let row = stmt.query_row(params![id.as_bytes()], |row| {
-            Ok(jotly_core::NoteVersion {
-                id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                note_id: Uuid::from_slice(row.get::<_, Vec<u8>>(1)?.as_slice())
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                snapshot: row.get(2)?,
-                created: parse_ts(row.get::<_, String>(3)?)?,
-                author: row.get(4)?,
+        let row = stmt
+            .query_row(params![id.as_bytes()], |row| {
+                Ok(jotly_core::NoteVersion {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    note_id: Uuid::from_slice(row.get::<_, Vec<u8>>(1)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    snapshot: row.get(2)?,
+                    created: parse_ts(row.get::<_, String>(3)?)?,
+                    author: row.get(4)?,
+                })
             })
-        }).optional().map_err(|e| DomainError::Storage(e.to_string()))?;
+            .optional()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(row)
     }
     /// Keep only the newest `keep` snapshots for a note.
@@ -1124,14 +1427,19 @@ impl<'a> NoteVersionRepo<'a> {
             let mut stmt = self.conn.prepare(
                 "SELECT id FROM note_versions WHERE note_id = ?1 ORDER BY created DESC LIMIT -1 OFFSET ?2"
             )?;
-            let rows = stmt.query_map(params![note_id.as_bytes(), keep as i64], |row| row.get::<_, Vec<u8>>(0))?
+            let rows = stmt
+                .query_map(params![note_id.as_bytes(), keep as i64], |row| {
+                    row.get::<_, Vec<u8>>(0)
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(|e| DomainError::Storage(e.to_string()))?;
             rows
         };
         let mut removed = 0;
         for id in ids {
-            removed += self.conn.execute("DELETE FROM note_versions WHERE id = ?1", params![id])
+            removed += self
+                .conn
+                .execute("DELETE FROM note_versions WHERE id = ?1", params![id])
                 .map_err(|e| DomainError::Storage(e.to_string()))?;
         }
         Ok(removed)
@@ -1139,9 +1447,13 @@ impl<'a> NoteVersionRepo<'a> {
 }
 
 /// Repository for public share links and user share grants.
-pub struct ShareRepo<'a> { conn: &'a Connection }
+pub struct ShareRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> ShareRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, s: &jotly_core::Share) -> DomainResult<()> {
         self.conn.execute(
             "INSERT INTO shares (id,target_type,target_id,token,password_hash,expires_at,revoked,created)
@@ -1160,53 +1472,67 @@ impl<'a> ShareRepo<'a> {
         let mut stmt = self.conn.prepare(
             "SELECT id,target_type,target_id,token,password_hash,expires_at,revoked,created FROM shares WHERE token = ?1"
         )?;
-        let row = stmt.query_row(params![token], |row| Ok(jotly_core::Share {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            target_type: parse_share_target(&row.get::<_, String>(1)?),
-            target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            token: row.get(3)?,
-            password_hash: row.get(4)?,
-            expires_at: row.get::<_, Option<String>>(5)?.map(parse_ts).transpose()?,
-            revoked: row.get::<_, i32>(6)? != 0,
-            created: parse_ts(row.get::<_, String>(7)?)?,
-        })).optional().map_err(|e| DomainError::Storage(e.to_string()))?;
+        let row = stmt
+            .query_row(params![token], |row| {
+                Ok(jotly_core::Share {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    target_type: parse_share_target(&row.get::<_, String>(1)?),
+                    target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    token: row.get(3)?,
+                    password_hash: row.get(4)?,
+                    expires_at: row.get::<_, Option<String>>(5)?.map(parse_ts).transpose()?,
+                    revoked: row.get::<_, i32>(6)? != 0,
+                    created: parse_ts(row.get::<_, String>(7)?)?,
+                })
+            })
+            .optional()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(row)
     }
     pub fn revoke(&self, id: Uuid) -> DomainResult<bool> {
-        let n = self.conn.execute(
-            "UPDATE shares SET revoked = 1 WHERE id = ?1 AND revoked = 0",
-            params![id.as_bytes()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        let n = self
+            .conn
+            .execute(
+                "UPDATE shares SET revoked = 1 WHERE id = ?1 AND revoked = 0",
+                params![id.as_bytes()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(n > 0)
     }
     /// Validate a token for access. Returns the share only if not revoked and
     /// not expired.
-    pub fn validate_token(&self, token: &str, now: DateTime<Utc>) -> DomainResult<Option<jotly_core::Share>> {
+    pub fn validate_token(
+        &self,
+        token: &str,
+        now: DateTime<Utc>,
+    ) -> DomainResult<Option<jotly_core::Share>> {
         let share = self.by_token(token)?;
-        Ok(share.filter(|s| {
-            !s.revoked && s.expires_at.map(|e| e > now).unwrap_or(true)
-        }))
+        Ok(share.filter(|s| !s.revoked && s.expires_at.map(|e| e > now).unwrap_or(true)))
     }
     pub fn list_for_target(&self, target_id: Uuid) -> DomainResult<Vec<jotly_core::Share>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,target_type,target_id,token,password_hash,expires_at,revoked,created FROM shares
              WHERE target_id = ?1 ORDER BY created DESC"
         )?;
-        let rows = stmt.query_map(params![target_id.as_bytes()], |row| Ok(jotly_core::Share {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            target_type: parse_share_target(&row.get::<_, String>(1)?),
-            target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            token: row.get(3)?,
-            password_hash: row.get(4)?,
-            expires_at: row.get::<_, Option<String>>(5)?.map(parse_ts).transpose()?,
-            revoked: row.get::<_, i32>(6)? != 0,
-            created: parse_ts(row.get::<_, String>(7)?)?,
-        }))?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![target_id.as_bytes()], |row| {
+                Ok(jotly_core::Share {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    target_type: parse_share_target(&row.get::<_, String>(1)?),
+                    target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    token: row.get(3)?,
+                    password_hash: row.get(4)?,
+                    expires_at: row.get::<_, Option<String>>(5)?.map(parse_ts).transpose()?,
+                    revoked: row.get::<_, i32>(6)? != 0,
+                    created: parse_ts(row.get::<_, String>(7)?)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     /// Add a user grant (a share row with grantee + role).
@@ -1227,22 +1553,31 @@ impl<'a> ShareRepo<'a> {
     pub fn grants_for(&self, grantee_id: Uuid) -> DomainResult<Vec<jotly_core::ShareGrant>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,target_type,target_id,role,grantee_id,grantee_email,revoked,created
-             FROM shares WHERE grantee_id = ?1 AND revoked = 0 ORDER BY created DESC"
+             FROM shares WHERE grantee_id = ?1 AND revoked = 0 ORDER BY created DESC",
         )?;
-        let rows = stmt.query_map(params![grantee_id.as_bytes()], |row| Ok(jotly_core::ShareGrant {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            target_type: parse_share_target(&row.get::<_, String>(1)?),
-            target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            role: jotly_core::ShareRole::parse(&row.get::<_, String>(3)?),
-            grantee_id: row.get::<_, Option<Vec<u8>>>(4)?.map(|b| Uuid::from_slice(&b)
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))).transpose()?,
-            grantee_email: row.get(5)?,
-            revoked: row.get::<_, i32>(6)? != 0,
-            created: parse_ts(row.get::<_, String>(7)?)?,
-        }))?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![grantee_id.as_bytes()], |row| {
+                Ok(jotly_core::ShareGrant {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    target_type: parse_share_target(&row.get::<_, String>(1)?),
+                    target_id: Uuid::from_slice(row.get::<_, Vec<u8>>(2)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    role: jotly_core::ShareRole::parse(&row.get::<_, String>(3)?),
+                    grantee_id: row
+                        .get::<_, Option<Vec<u8>>>(4)?
+                        .map(|b| {
+                            Uuid::from_slice(&b)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                        })
+                        .transpose()?,
+                    grantee_email: row.get(5)?,
+                    revoked: row.get::<_, i32>(6)? != 0,
+                    created: parse_ts(row.get::<_, String>(7)?)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
 }
@@ -1261,9 +1596,13 @@ fn parse_share_target(s: &str) -> jotly_core::ShareTarget {
 }
 
 /// Repository for comments.
-pub struct CommentRepo<'a> { conn: &'a Connection }
+pub struct CommentRepo<'a> {
+    conn: &'a Connection,
+}
 impl<'a> CommentRepo<'a> {
-    pub fn new(conn: &'a Connection) -> Self { Self { conn } }
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
     pub fn insert(&self, c: &jotly_core::Comment) -> DomainResult<()> {
         self.conn.execute(
             "INSERT INTO comments (id,note_id,parent_id,author,body,range_start,range_end,resolved,created,updated)
@@ -1279,35 +1618,48 @@ impl<'a> CommentRepo<'a> {
     pub fn list_for_note(&self, note_id: Uuid) -> DomainResult<Vec<jotly_core::Comment>> {
         let mut stmt = self.conn.prepare(
             "SELECT id,note_id,parent_id,author,body,range_start,range_end,resolved,created,updated
-             FROM comments WHERE note_id = ?1 ORDER BY created"
+             FROM comments WHERE note_id = ?1 ORDER BY created",
         )?;
-        let rows = stmt.query_map(params![note_id.as_bytes()], |row| Ok(jotly_core::Comment {
-            id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            note_id: Uuid::from_slice(row.get::<_, Vec<u8>>(1)?.as_slice())
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-            parent_id: row.get::<_, Option<Vec<u8>>>(2)?.map(|b| Uuid::from_slice(&b)
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))).transpose()?,
-            author: row.get(3)?,
-            body: row.get(4)?,
-            range_start: row.get::<_, Option<i64>>(5)?.map(|v| v as u32),
-            range_end: row.get::<_, Option<i64>>(6)?.map(|v| v as u32),
-            resolved: row.get::<_, i32>(7)? != 0,
-            created: parse_ts(row.get::<_, String>(8)?)?,
-            updated: parse_ts(row.get::<_, String>(9)?)?,
-        }))?.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| DomainError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![note_id.as_bytes()], |row| {
+                Ok(jotly_core::Comment {
+                    id: Uuid::from_slice(row.get::<_, Vec<u8>>(0)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    note_id: Uuid::from_slice(row.get::<_, Vec<u8>>(1)?.as_slice())
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                    parent_id: row
+                        .get::<_, Option<Vec<u8>>>(2)?
+                        .map(|b| {
+                            Uuid::from_slice(&b)
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+                        })
+                        .transpose()?,
+                    author: row.get(3)?,
+                    body: row.get(4)?,
+                    range_start: row.get::<_, Option<i64>>(5)?.map(|v| v as u32),
+                    range_end: row.get::<_, Option<i64>>(6)?.map(|v| v as u32),
+                    resolved: row.get::<_, i32>(7)? != 0,
+                    created: parse_ts(row.get::<_, String>(8)?)?,
+                    updated: parse_ts(row.get::<_, String>(9)?)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(rows)
     }
     pub fn resolve(&self, id: Uuid, resolved: bool) -> DomainResult<bool> {
-        let n = self.conn.execute(
-            "UPDATE comments SET resolved = ?2, updated = ?3 WHERE id = ?1",
-            params![id.as_bytes(), resolved as i32, Utc::now().to_rfc3339()],
-        ).map_err(|e| DomainError::Storage(e.to_string()))?;
+        let n = self
+            .conn
+            .execute(
+                "UPDATE comments SET resolved = ?2, updated = ?3 WHERE id = ?1",
+                params![id.as_bytes(), resolved as i32, Utc::now().to_rfc3339()],
+            )
+            .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(n > 0)
     }
     pub fn delete(&self, id: Uuid) -> DomainResult<()> {
-        self.conn.execute("DELETE FROM comments WHERE id = ?1", params![id.as_bytes()])
+        self.conn
+            .execute("DELETE FROM comments WHERE id = ?1", params![id.as_bytes()])
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
@@ -1316,13 +1668,20 @@ impl<'a> CommentRepo<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jotly_core::OcrStatus;
     use tempfile::NamedTempFile;
 
     #[test]
     fn open_and_migrate() {
         let file = NamedTempFile::new().unwrap();
         let conn = open(file.path()).unwrap();
-        let version: i32 = conn.query_row("SELECT version FROM schema_migrations WHERE version = ?1", params![SCHEMA_VERSION], |row| row.get(0)).unwrap();
+        let version: i32 = conn
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = ?1",
+                params![SCHEMA_VERSION],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
     }
 
@@ -1388,7 +1747,13 @@ mod tests {
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             params![id.as_bytes(), None::<Vec<u8>>, "blake3hash", "image/png", 123i64, "receipt.png", None::<String>, "pending", Utc::now().to_rfc3339()],
         ).unwrap();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM attachments WHERE hash = ?1", params!["blake3hash"], |row| row.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM attachments WHERE hash = ?1",
+                params!["blake3hash"],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(count, 1);
     }
 
@@ -1399,10 +1764,26 @@ mod tests {
         let tag_repo = TagRepo::new(&conn);
         let nt_repo = NoteTagRepo::new(&conn);
 
-        let tag1 = Tag { id: Uuid::now_v7(), name: "work".into(), parent_id: None, color: None, created: Utc::now(), updated: Utc::now(), deleted_at: None };
+        let tag1 = Tag {
+            id: Uuid::now_v7(),
+            name: "work".into(),
+            parent_id: None,
+            color: None,
+            created: Utc::now(),
+            updated: Utc::now(),
+            deleted_at: None,
+        };
         tag_repo.insert(&tag1).unwrap();
 
-        let tag2 = Tag { id: Uuid::now_v7(), name: "personal".into(), parent_id: Some(tag1.id), color: None, created: Utc::now(), updated: Utc::now(), deleted_at: None };
+        let tag2 = Tag {
+            id: Uuid::now_v7(),
+            name: "personal".into(),
+            parent_id: Some(tag1.id),
+            color: None,
+            created: Utc::now(),
+            updated: Utc::now(),
+            deleted_at: None,
+        };
         tag_repo.insert(&tag2).unwrap();
 
         let list = tag_repo.list().unwrap();
@@ -1416,7 +1797,20 @@ mod tests {
         assert!(list2.iter().any(|t| t.name == "personal-updated"));
 
         // create a note first so note_tags FK is satisfied
-        let note = Note { id: Uuid::now_v7(), notebook_id: None, title: "Temp".into(), body_ydoc: b"{}".to_vec(), body_text: "temp".into(), created: Utc::now(), updated: Utc::now(), pinned: false, encrypted: false, source_url: None, location: None, deleted_at: None };
+        let note = Note {
+            id: Uuid::now_v7(),
+            notebook_id: None,
+            title: "Temp".into(),
+            body_ydoc: b"{}".to_vec(),
+            body_text: "temp".into(),
+            created: Utc::now(),
+            updated: Utc::now(),
+            pinned: false,
+            encrypted: false,
+            source_url: None,
+            location: None,
+            deleted_at: None,
+        };
         let note_id = note.id;
         let nr = NoteRepo::new(&conn);
         nr.insert(&note).unwrap();
@@ -1448,10 +1842,18 @@ mod tests {
         let note_repo = NoteRepo::new(&conn);
 
         let note = Note {
-            id: Uuid::now_v7(), notebook_id: None, title: "Temp".into(),
-            body_ydoc: b"{}".to_vec(), body_text: "temp".into(),
-            created: Utc::now(), updated: Utc::now(), pinned: false,
-            encrypted: false, source_url: None, location: None, deleted_at: None,
+            id: Uuid::now_v7(),
+            notebook_id: None,
+            title: "Temp".into(),
+            body_ydoc: b"{}".to_vec(),
+            body_text: "temp".into(),
+            created: Utc::now(),
+            updated: Utc::now(),
+            pinned: false,
+            encrypted: false,
+            source_url: None,
+            location: None,
+            deleted_at: None,
         };
         note_repo.insert(&note).unwrap();
 
@@ -1479,8 +1881,34 @@ mod tests {
         let note_repo = NoteRepo::new(&conn);
         let link_repo = NoteLinkRepo::new(&conn);
 
-        let n1 = Note { id: Uuid::now_v7(), notebook_id: None, title: "A".into(), body_ydoc: b"{}".to_vec(), body_text: "A".into(), created: Utc::now(), updated: Utc::now(), pinned: false, encrypted: false, source_url: None, location: None, deleted_at: None };
-        let n2 = Note { id: Uuid::now_v7(), notebook_id: None, title: "B".into(), body_ydoc: b"{}".to_vec(), body_text: "B".into(), created: Utc::now(), updated: Utc::now(), pinned: false, encrypted: false, source_url: None, location: None, deleted_at: None };
+        let n1 = Note {
+            id: Uuid::now_v7(),
+            notebook_id: None,
+            title: "A".into(),
+            body_ydoc: b"{}".to_vec(),
+            body_text: "A".into(),
+            created: Utc::now(),
+            updated: Utc::now(),
+            pinned: false,
+            encrypted: false,
+            source_url: None,
+            location: None,
+            deleted_at: None,
+        };
+        let n2 = Note {
+            id: Uuid::now_v7(),
+            notebook_id: None,
+            title: "B".into(),
+            body_ydoc: b"{}".to_vec(),
+            body_text: "B".into(),
+            created: Utc::now(),
+            updated: Utc::now(),
+            pinned: false,
+            encrypted: false,
+            source_url: None,
+            location: None,
+            deleted_at: None,
+        };
         note_repo.insert(&n1).unwrap();
         note_repo.insert(&n2).unwrap();
 
@@ -1512,9 +1940,9 @@ mod tests {
                 let note = Note {
                     id: Uuid::now_v7(),
                     notebook_id: None,
-                    title: format!("Note {}", i).into(),
+                    title: format!("Note {}", i),
                     body_ydoc: b"{}".to_vec(),
-                    body_text: format!("body {}", i).into(),
+                    body_text: format!("body {}", i),
                     created: Utc::now(),
                     updated: Utc::now(),
                     pinned: false,
@@ -1531,8 +1959,18 @@ mod tests {
                 let conn = open(&path).unwrap();
                 let repo = NoteRepo::new(&conn);
                 let list = repo.list().unwrap();
-                assert_eq!(list.len(), (i + 1) as usize, "expected {} notes after iteration {}", i + 1, i);
-                assert!(list.iter().any(|n| n.title == format!("Note {}", i)), "note {} missing after iteration", i);
+                assert_eq!(
+                    list.len(),
+                    (i + 1) as usize,
+                    "expected {} notes after iteration {}",
+                    i + 1,
+                    i
+                );
+                assert!(
+                    list.iter().any(|n| n.title == format!("Note {}", i)),
+                    "note {} missing after iteration",
+                    i
+                );
             }
         }
     }
@@ -1545,10 +1983,18 @@ mod tests {
         let att_repo = AttachmentRepo::new(&conn);
 
         let note = Note {
-            id: Uuid::now_v7(), notebook_id: None, title: "Receipt note".into(),
-            body_ydoc: b"{}".to_vec(), body_text: "receipt".into(),
-            created: Utc::now(), updated: Utc::now(), pinned: false,
-            encrypted: false, source_url: None, location: None, deleted_at: None,
+            id: Uuid::now_v7(),
+            notebook_id: None,
+            title: "Receipt note".into(),
+            body_ydoc: b"{}".to_vec(),
+            body_text: "receipt".into(),
+            created: Utc::now(),
+            updated: Utc::now(),
+            pinned: false,
+            encrypted: false,
+            source_url: None,
+            location: None,
+            deleted_at: None,
         };
         note_repo.insert(&note).unwrap();
 
@@ -1575,7 +2021,9 @@ mod tests {
         assert_eq!(pending.len(), 1);
 
         // simulate OCR result being written back
-        att_repo.set_ocr(att.id, OcrStatus::Indexed, Some("TOTAL 42 00")).unwrap();
+        att_repo
+            .set_ocr(att.id, OcrStatus::Indexed, Some("TOTAL 42 00"))
+            .unwrap();
         let after = att_repo.list_for_note(note.id).unwrap();
         assert_eq!(after[0].ocr_status, OcrStatus::Indexed);
         assert_eq!(after[0].ocr_text.as_deref(), Some("TOTAL 42 00"));
@@ -1614,22 +2062,49 @@ mod tests {
 
         // overdue task
         let overdue = Task {
-            id: Uuid::now_v7(), note_id: None, title: "overdue".into(), done: false,
-            due_at: Some(now - chrono::Duration::days(2)), remind_at: None, repeat_rule: None,
-            priority: TaskPriority::High, assignee: None, created: now, updated: now, deleted_at: None,
+            id: Uuid::now_v7(),
+            note_id: None,
+            title: "overdue".into(),
+            done: false,
+            due_at: Some(now - chrono::Duration::days(2)),
+            remind_at: None,
+            repeat_rule: None,
+            priority: TaskPriority::High,
+            assignee: None,
+            created: now,
+            updated: now,
+            deleted_at: None,
         };
         // today task
         let today_dt = now.date_naive().and_hms_opt(23, 0, 0).unwrap();
         let today = Task {
-            id: Uuid::now_v7(), note_id: None, title: "today".into(), done: false,
-            due_at: Some(Utc.from_utc_datetime(&today_dt)), remind_at: None, repeat_rule: None,
-            priority: TaskPriority::Normal, assignee: None, created: now, updated: now, deleted_at: None,
+            id: Uuid::now_v7(),
+            note_id: None,
+            title: "today".into(),
+            done: false,
+            due_at: Some(Utc.from_utc_datetime(&today_dt)),
+            remind_at: None,
+            repeat_rule: None,
+            priority: TaskPriority::Normal,
+            assignee: None,
+            created: now,
+            updated: now,
+            deleted_at: None,
         };
         // upcoming task
         let upcoming = Task {
-            id: Uuid::now_v7(), note_id: None, title: "upcoming".into(), done: false,
-            due_at: Some(now + chrono::Duration::days(5)), remind_at: None, repeat_rule: None,
-            priority: TaskPriority::Low, assignee: None, created: now, updated: now, deleted_at: None,
+            id: Uuid::now_v7(),
+            note_id: None,
+            title: "upcoming".into(),
+            done: false,
+            due_at: Some(now + chrono::Duration::days(5)),
+            remind_at: None,
+            repeat_rule: None,
+            priority: TaskPriority::Low,
+            assignee: None,
+            created: now,
+            updated: now,
+            deleted_at: None,
         };
         repo.insert(&overdue).unwrap();
         repo.insert(&today).unwrap();
@@ -1658,12 +2133,20 @@ mod tests {
         let now = Utc::now();
 
         let past = Reminder {
-            id: Uuid::now_v7(), target_type: ReminderTarget::Task, target_id: Uuid::now_v7(),
-            fire_at: now - chrono::Duration::minutes(5), fired: false, snoozed_until: None,
+            id: Uuid::now_v7(),
+            target_type: ReminderTarget::Task,
+            target_id: Uuid::now_v7(),
+            fire_at: now - chrono::Duration::minutes(5),
+            fired: false,
+            snoozed_until: None,
         };
         let future = Reminder {
-            id: Uuid::now_v7(), target_type: ReminderTarget::Note, target_id: Uuid::now_v7(),
-            fire_at: now + chrono::Duration::hours(1), fired: false, snoozed_until: None,
+            id: Uuid::now_v7(),
+            target_type: ReminderTarget::Note,
+            target_id: Uuid::now_v7(),
+            fire_at: now + chrono::Duration::hours(1),
+            fired: false,
+            snoozed_until: None,
         };
         repo.insert(&past).unwrap();
         repo.insert(&future).unwrap();

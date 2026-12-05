@@ -7,16 +7,64 @@
 
 /// Tags kept by the sanitizer.
 const ALLOWED_TAGS: &[&str] = &[
-    "p", "br", "strong", "b", "em", "i", "u", "s", "strike", "del", "mark",
-    "code", "pre", "blockquote", "hr", "a", "ul", "ol", "li", "table", "thead",
-    "tbody", "tr", "th", "td", "h1", "h2", "h3", "h4", "h5", "h6", "img", "span", "div",
-    "sub", "sup", "colgroup", "col",
+    "p",
+    "br",
+    "strong",
+    "b",
+    "em",
+    "i",
+    "u",
+    "s",
+    "strike",
+    "del",
+    "mark",
+    "code",
+    "pre",
+    "blockquote",
+    "hr",
+    "a",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "th",
+    "td",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "img",
+    "span",
+    "div",
+    "sub",
+    "sup",
+    "colgroup",
+    "col",
 ];
 
 /// Attributes kept (per tag, but applied globally for simplicity).
 const ALLOWED_ATTRS: &[&str] = &[
-    "href", "src", "alt", "title", "class", "colspan", "rowspan", "data-task",
-    "data-type", "data-checked", "data-color", "colwidth", "width", "height", "target", "rel",
+    "href",
+    "src",
+    "alt",
+    "title",
+    "class",
+    "colspan",
+    "rowspan",
+    "data-task",
+    "data-type",
+    "data-checked",
+    "data-color",
+    "colwidth",
+    "width",
+    "height",
+    "target",
+    "rel",
 ];
 
 /// Void (self-closing) tags.
@@ -64,7 +112,10 @@ pub fn sanitize(html: &str) -> String {
         rest = &after[gt + 1..];
 
         let is_close = tag_text.starts_with('/');
-        let content = tag_text.trim_start_matches('/').trim_end_matches('/').trim();
+        let content = tag_text
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .trim();
         let name_end = content
             .find(|c: char| c.is_whitespace())
             .unwrap_or(content.len());
@@ -219,7 +270,9 @@ mod tests {
 
     #[test]
     fn keeps_safe_links_and_images() {
-        let out = sanitize("<a href=\"https://example.com\">x</a><img src=\"https://e/x.png\" alt=\"a\" />");
+        let out = sanitize(
+            "<a href=\"https://example.com\">x</a><img src=\"https://e/x.png\" alt=\"a\" />",
+        );
         assert!(out.contains("href=\"https://example.com\""));
         assert!(out.contains("src=\"https://e/x.png\""));
         assert!(out.contains("alt=\"a\""));

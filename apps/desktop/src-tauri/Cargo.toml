@@ -16,7 +16,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = { version = "0.1", default-features = false }
 uuid = { version = "1.10", default-features = false, features = ["v7", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
-rusqlite = { version = "0.33", default-features = false, features = ["bundled", "chrono", "serde_json", "uuid"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "chrono", "serde_json", "uuid"] }
 jotly-core = { path = "../../../crates/jotly-core" }
 jotly-store = { path = "../../../crates/jotly-store" }
 jotly-search = { path = "../../../crates/jotly-search" }
