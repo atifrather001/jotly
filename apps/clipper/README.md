@@ -23,9 +23,11 @@ the desktop/server store them locally — **no hotlinking**.
 
 ## Pairing with the desktop app
 
-1. Open Jotly → **Settings → Web clipper**: note the port and pairing code.
+1. Get the app's port and pairing code (the first 8 characters of the token).
+   The desktop exposes them through the `clipper_info` command, but no screen
+   shows them yet, and both change every time the app starts.
 2. Open the extension's **Settings** page, enter the port and code, click **Pair**.
-3. The extension stores the per-install token in `chrome.storage.local`.
+3. The extension stores the token in `chrome.storage.local`.
 
 Every loopback request carries `X-Jotly-Token`; the desktop rejects requests
 with a missing/invalid token (401) or a non-extension `Origin` (403).
