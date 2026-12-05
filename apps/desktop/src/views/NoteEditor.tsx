@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js';
 import type { App, NoteVersion } from '../stores/app';
-import { RichEditor } from '../components/Editor';
+import { RichEditor, normalizeHtml } from '../components/Editor';
 import type { Editor as TiptapEditor } from '@tiptap/core';
 import { Dropdown } from '../components/Overlays';
 import { AttachmentPanel } from '../components/AttachmentPanel';
@@ -14,7 +14,7 @@ import { errorMessage } from '../lib/api';
 import { HASHTAG_RE, extractHashtags, getHashtagMode, hashtagSource, isHashtagName } from '../lib/markdown';
 import { htmlToText } from '../lib/html';
 import {
-  IconBook, IconChevron, IconCopy, IconDownload, IconHistory, IconLock, IconMessage, IconMore,
+  IconBook, IconChevron, IconCloud, IconCopy, IconDownload, IconHistory, IconLock, IconMessage, IconMore,
   IconPaperclip, IconShare, IconSparkle, IconStar, IconTag, IconTrash, IconX,
 } from '../components/Icons';
 
@@ -72,6 +72,16 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
   let lastSnapshot = Date.now();
   let changedSinceSnapshot = false;
 
+  // What the editor started from (the last version it loaded or saved). A
+  // save sends it along, so a change that arrived from another computer in
+  // the meantime is merged instead of overwritten.
+  let baseHtml: string | null = null;
+  let baseTitle: string = note()?.title ?? '';
+  createEffect(() => {
+    const c = content();
+    if (c && !c.encrypted) baseHtml = c.html;
+  });
+
   async function flush() {
     if (timer) {
       clearTimeout(timer);
@@ -80,11 +90,24 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
     if (pendingHtml === null && !titleDirty) return;
     const n = note();
     if (!n) return;
-    const html = pendingHtml ?? content()?.html ?? '';
+    const html = pendingHtml ?? baseHtml ?? content()?.html ?? '';
     const text = pendingHtml !== null ? pendingText : n.body_text;
     pendingHtml = null;
     titleDirty = false;
-    await app.saveNoteContent(id, title(), html, text);
+    const sentTitle = title();
+    const saved = await app.saveNoteContent(id, sentTitle, html, text, baseHtml, baseTitle);
+    if (saved) {
+      baseTitle = saved.title;
+      if (saved.title !== sentTitle && !titleDirty) setTitle(saved.title);
+      if (saved.body_html != null && pendingHtml === null) {
+        // Merged with another computer's edit: show the merged note.
+        showRemoteHtml(saved.body_html);
+        baseHtml = saved.body_html;
+      } else {
+        // If typing continued meanwhile, the next save merges from here.
+        baseHtml = html;
+      }
+    }
     lastText = hashtagSource(html, text);
     void syncHashtags(lastText, false);
     changedSinceSnapshot = true;
@@ -216,6 +239,63 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
       /* versioning is best-effort */
     }
   }
+  /** Replace the editor content without a save, keeping the cursor nearby. */
+  function showRemoteHtml(html: string) {
+    const ed = editorInstance;
+    if (!ed || ed.isDestroyed) return;
+    if (normalizeHtml(html) === normalizeHtml(ed.getHTML())) return;
+    const { from, to } = ed.state.selection;
+    const fromEnd = ed.state.doc.content.size - to;
+    const before = ed.state.doc.textBetween(0, from, '\n');
+    ed.commands.setContent(normalizeHtml(html), { emitUpdate: false });
+    const size = ed.state.doc.content.size;
+    // Keep the cursor where it was if the text before it didn't change,
+    // otherwise keep its distance from the end (edits above it).
+    const sameBefore = from <= size && ed.state.doc.textBetween(0, from, '\n') === before;
+    const pos = sameBefore ? from : Math.max(0, size - fromEnd);
+    const pos2 = sameBefore ? Math.min(to, size) : pos;
+    try {
+      ed.commands.setTextSelection({ from: Math.min(pos, size), to: Math.min(pos2, size) });
+    } catch {
+      /* keep the default selection */
+    }
+  }
+
+  // Another computer changed this note (shared notebook): bring it in.
+  createEffect(
+    on(
+      app.remoteChange,
+      (rc) => {
+        if (!rc.ids.includes(id)) return;
+        void pullRemote();
+      },
+      { defer: true },
+    ),
+  );
+  async function pullRemote() {
+    if (pendingHtml !== null || titleDirty) {
+      await flush(); // the save merges both sides and returns the result
+      return;
+    }
+    const n = note();
+    if (n && n.title !== title()) setTitle(n.title);
+    if (n) baseTitle = n.title;
+    try {
+      const c = await app.getNoteContent(id);
+      if (c.encrypted !== !!content()?.encrypted) {
+        await refetchContent();
+        return;
+      }
+      if (c.encrypted || pendingHtml !== null) return;
+      if (c.html !== baseHtml) {
+        showRemoteHtml(c.html);
+        baseHtml = c.html;
+      }
+    } catch {
+      /* the note may have been removed on the other computer */
+    }
+  }
+
   function schedule() {
     app.setSaveState('saving');
     if (timer) clearTimeout(timer);
@@ -350,6 +430,17 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
             <TagAdder app={app} existing={app.noteTagIds(id)} onAdd={addTag} />
           </div>
 
+          <Show when={app.sharedInfo(note()?.notebook_id)}>
+            {(sh) => (
+              <span
+                class="chip"
+                classList={{ 'sync-chip-error': !!sh().last_error }}
+                title={sh().last_error ? `Sync problem: ${sh().last_error}` : `Shared notebook. Changes sync through ${sh().folder}`}
+              >
+                <IconCloud size={12} /> {sh().last_error ? 'Sync problem' : 'Synced'}
+              </span>
+            )}
+          </Show>
           <span class="save-state" aria-live="polite">{saveLabel()}</span>
           <PresenceBar app={app} noteId={id} />
           <button

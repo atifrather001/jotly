@@ -21,6 +21,7 @@ function svg(children: JSX.Element, { size = 16, class: cls }: P) {
   );
 }
 
+export const IconCloud = (p: P) => svg(<path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 9.1 4.5 4.5 0 0 0 7 18z" />, p);
 export const IconPlus = (p: P) => svg(<path d="M12 5v14M5 12h14" />, p);
 export const IconHome = (p: P) => svg(<><path d="M3 11l9-7 9 7" /><path d="M5 10v10h14V10" /></>, p);
 export const IconNote = (p: P) => svg(<><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></>, p);

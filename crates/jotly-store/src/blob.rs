@@ -129,7 +129,11 @@ impl BlobStore {
             .join(format!("{}.tmp", uuid::Uuid::now_v7()));
         std::fs::copy(src, &tmp).map_err(|e| DomainError::Storage(e.to_string()))?;
         {
-            let f = std::fs::File::open(&tmp).map_err(|e| DomainError::Storage(e.to_string()))?;
+            // Windows needs write access to flush a file, so open it writable.
+            let f = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp)
+                .map_err(|e| DomainError::Storage(e.to_string()))?;
             f.sync_all().map_err(|e| DomainError::Storage(e.to_string()))?;
         }
         let size = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);

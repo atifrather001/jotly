@@ -1,0 +1,169 @@
+//! Shared notebooks: live sync through a cloud-synced folder.
+//!
+//! The engine lives in `jotly-folder-sync`. This module runs it on a
+//! background thread (every 2 seconds, and right after each change made in
+//! the app) and tells the window when another computer's changes arrived.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::Duration;
+
+use jotly_folder_sync::{Engine, FoundNotebook, LinkStatus, SyncReport};
+use serde::Serialize;
+use tauri::{Emitter, State};
+
+use crate::app_state::AppState;
+
+/// Event sent to the window after a sync pass changed the library.
+pub const EVENT: &str = "folder-sync://changed";
+const INTERVAL: Duration = Duration::from_secs(2);
+
+static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
+static KICK: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Run a sync pass soon (call after changing notes or notebooks).
+pub fn kick() {
+    let (m, cv) = &KICK;
+    *m.lock().unwrap_or_else(|p| p.into_inner()) = true;
+    cv.notify_one();
+}
+
+/// Kicks a sync pass when dropped, i.e. after the command that holds it returns.
+pub struct KickOnDrop;
+impl Drop for KickOnDrop {
+    fn drop(&mut self) {
+        kick();
+    }
+}
+
+pub fn init(data_dir: &Path, db_path: &Path) -> Result<(), String> {
+    let id = crate::cloud_backup::device_id(data_dir);
+    // Same attachment store as the commands and the clipper use.
+    let blobs = data_dir.join("blobs-root");
+    let engine = Engine::open(data_dir, db_path, &blobs, &id, &crate::cloud_backup::device_name())?;
+    let _ = ENGINE.set(Mutex::new(engine));
+    Ok(())
+}
+
+fn with<R>(f: impl FnOnce(&mut Engine) -> Result<R, String>) -> Result<R, String> {
+    let m = ENGINE.get().ok_or("Shared notebooks are not available")?;
+    let mut e = m.lock().unwrap_or_else(|p| p.into_inner());
+    f(&mut e)
+}
+
+fn tick(app: &tauri::AppHandle, local_changed: bool) -> SyncReport {
+    let report = with(|e| Ok(e.tick(local_changed))).unwrap_or_default();
+    if !report.is_empty() {
+        let _ = app.emit(EVENT, &report);
+    }
+    report
+}
+
+/// Background loop.
+pub fn spawn(app: tauri::AppHandle) {
+    std::thread::Builder::new()
+        .name("jotly-folder-sync".into())
+        .spawn(move || loop {
+            let local = {
+                let (m, cv) = &KICK;
+                let guard = m.lock().unwrap_or_else(|p| p.into_inner());
+                let (mut g, _) = cv
+                    .wait_timeout_while(guard, INTERVAL, |k| !*k)
+                    .unwrap_or_else(|p| p.into_inner());
+                std::mem::replace(&mut *g, false)
+            };
+            tick(&app, local);
+        })
+        .ok();
+}
+
+/// Replace the library file (a restore) with sync paused, then let the
+/// engine know, so restored older notes are not sent out as new edits.
+pub fn replacing_library<R>(f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    let Some(m) = ENGINE.get() else { return f() };
+    let mut e = m.lock().unwrap_or_else(|p| p.into_inner());
+    let r = f()?;
+    e.library_replaced();
+    drop(e);
+    kick();
+    Ok(r)
+}
+
+/// Sync once more before the app quits, so the last edit reaches the folder.
+pub fn flush() {
+    let _ = with(|e| Ok(e.tick(true)));
+}
+
+// ── Commands ──────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn folder_sync_status() -> Result<Vec<LinkStatus>, String> {
+    with(|e| Ok(e.status()))
+}
+
+#[derive(Serialize)]
+pub struct Shared {
+    pub notebook_id: String,
+    pub name: String,
+    pub folder: String,
+}
+
+/// Share a notebook into `<folder>/Jotly/<notebook name>`.
+#[tauri::command]
+pub fn folder_sync_share(
+    app: tauri::AppHandle,
+    notebook_id: String,
+    folder: String,
+) -> Result<Shared, String> {
+    let id = uuid::Uuid::parse_str(&notebook_id).map_err(|e| e.to_string())?;
+    let dir = with(|e| e.link_new(id, Path::new(folder.trim())))?;
+    tick(&app, true);
+    let name = with(|e| {
+        Ok(e.status()
+            .into_iter()
+            .find(|s| s.notebook_id == notebook_id)
+            .map(|s| s.notebook_name)
+            .unwrap_or_default())
+    })?;
+    Ok(Shared {
+        notebook_id,
+        name,
+        folder: dir.display().to_string(),
+    })
+}
+
+/// Open a shared notebook folder on this computer.
+#[tauri::command]
+pub fn folder_sync_open(app: tauri::AppHandle, folder: String) -> Result<Shared, String> {
+    let (id, name) = with(|e| e.join(Path::new(folder.trim())))?;
+    tick(&app, true);
+    Ok(Shared {
+        notebook_id: id.to_string(),
+        name,
+        folder,
+    })
+}
+
+#[tauri::command]
+pub fn folder_sync_stop(notebook_id: String) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(&notebook_id).map_err(|e| e.to_string())?;
+    with(|e| e.unlink(id))
+}
+
+/// Shared notebooks in this computer's cloud folders (plus `extra`, a folder the user typed).
+#[tauri::command]
+pub fn folder_sync_discover(extra: Option<String>) -> Result<Vec<FoundNotebook>, String> {
+    let mut roots: Vec<PathBuf> = crate::cloud_backup::detect_folders()
+        .into_iter()
+        .map(|f| PathBuf::from(f.path))
+        .collect();
+    if let Some(x) = extra.filter(|x| !x.trim().is_empty()) {
+        roots.insert(0, PathBuf::from(x.trim()));
+    }
+    with(|e| Ok(e.discover(&roots)))
+}
+
+#[tauri::command]
+pub fn folder_sync_now(app: tauri::AppHandle, _state: State<'_, AppState>) -> SyncReport {
+    tick(&app, true)
+}

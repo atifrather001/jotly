@@ -2,6 +2,7 @@ import { createSignal, For, Show, onMount } from 'solid-js';
 import type { App } from '../stores/app';
 import { errorMessage, isTauri } from '../lib/api';
 import type { CloudBackupConfig } from '../stores/app';
+import { SharedStatus } from '../components/SharedNotebookDialog';
 import { getHashtagMode, setHashtagMode, type HashtagMode } from '../lib/markdown';
 
 export function SettingsView(props: { app: App }) {
@@ -356,6 +357,29 @@ export function SettingsView(props: { app: App }) {
         <div class="text-caption text-fg-muted mt-2">
           {isTauri() ? 'Files are saved to Downloads/Jotly.' : 'Demo mode: exports are simulated. Run the desktop app to write real files.'}
         </div>
+      </section>
+
+      <section class="card mb-4">
+        <div class="flex items-center justify-between mb-2">
+          <div class="font-medium text-sm">Shared notebooks</div>
+          <Show when={isTauri()}>
+            <button class="btn btn-sm btn-ghost" onClick={() => app.setSharedDialog({ mode: 'open' })}>Open shared notebook…</button>
+          </Show>
+        </div>
+        <Show when={isTauri()} fallback={<div class="text-caption text-fg-muted">Demo mode: shared notebooks need the desktop app.</div>}>
+          <div class="text-caption text-fg-muted mb-2">
+            Keep a notebook in OneDrive, iCloud Drive, Google Drive or Dropbox and open it in Jotly on several computers at once. Edits sync both ways while the app is open,
+            and edits made at the same time are merged. To share a notebook, point at it in the sidebar and click the cloud icon.
+          </div>
+          <For each={app.sharedNotebooks()} fallback={<div class="text-sm text-fg-muted">No shared notebooks on this computer yet.</div>}>
+            {(info) => (
+              <div class="card mb-2" style={{ padding: '10px 12px' }}>
+                <div class="text-sm mb-1" style={{ 'font-weight': 600 }}>{info.notebook_name}</div>
+                <SharedStatus app={app} info={info} />
+              </div>
+            )}
+          </For>
+        </Show>
       </section>
 
       <section class="card mb-4">

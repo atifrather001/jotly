@@ -561,3 +561,10 @@ kbd {
   .editor-topbar > .tag-row { order: 10; flex: 1 0 100%; }
   .editor-topbar > .save-state { margin-left: auto; }
 }
+
+/* Shared notebooks (live sync through a cloud folder) */
+.nb-shared { display: inline-flex; color: var(--accent-text); }
+.nb-shared.sync-error { color: var(--danger, #c0392b); }
+.sync-chip-error { color: var(--danger, #c0392b); }
+.sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-muted); opacity: .5; flex: none; }
+.sync-dot.on { background: #2ecc71; opacity: 1; }

@@ -26,6 +26,7 @@ jotly-export = { path = "../../../crates/jotly-export" }
 jotly-crypto = { path = "../../../crates/jotly-crypto" }
 jotly-sync = { path = "../../../crates/jotly-sync" }
 jotly-ai = { path = "../../../crates/jotly-ai" }
+jotly-folder-sync = { path = "../../../crates/jotly-folder-sync" }
 axum = { version = "0.8" }
 base64 = { version = "0.22", default-features = false, features = ["std", "alloc"] }
 
