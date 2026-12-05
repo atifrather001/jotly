@@ -118,6 +118,8 @@ cargo run -p jotly-bench --release      # section-2 budgets
 ```
 
 ## License
+Jotly is free and open source under the [MIT License](LICENSE). © 2026 NexaSecure Cloud and AI.
+
 All dependencies are permissive (MIT, Apache-2.0, BSD, ISC, MPL-2.0, OFL). No GPL/AGPL code in the shipped client. See `THIRD_PARTY_LICENSES.md` (generated in CI).
 
 ## Repository layout

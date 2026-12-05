@@ -2,7 +2,7 @@
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tracing::info;
 
 mod app_state;
@@ -15,11 +15,25 @@ mod reminders;
 use app_state::AppState;
 
 fn main() {
-    tauri::Builder::<tauri::Wry>::default()
+    let builder = tauri::Builder::<tauri::Wry>::default();
+    // macOS only: Windows and Linux keep their windows free of a menu bar.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(app_menu);
+    builder
         .plugin(tauri_plugin_log::Builder::default().build())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "about" {
+                // Show Jotly's own About window instead of the plain macOS panel.
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+                let _ = app.emit("open-about", ());
+            }
+        })
         .setup(|app| {
             info!("Jotly desktop starting");
             let state = AppState::new()?;
@@ -232,4 +246,57 @@ fn main() {
                 }
             }
         });
+}
+
+/// The window menu. On macOS the stock "About Jotly" item opens a bare system
+/// panel, so it is replaced by an item that opens Jotly's own About window.
+#[cfg(target_os = "macos")]
+fn app_menu(handle: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    {
+        use tauri::menu::{PredefinedMenuItem as P, Submenu};
+        let about = MenuItem::with_id(handle, "about", "About Jotly", true, None::<&str>)?;
+        let app_menu = Submenu::with_items(
+            handle,
+            "Jotly",
+            true,
+            &[
+                &about,
+                &P::separator(handle)?,
+                &P::services(handle, None)?,
+                &P::separator(handle)?,
+                &P::hide(handle, None)?,
+                &P::hide_others(handle, None)?,
+                &P::show_all(handle, None)?,
+                &P::separator(handle)?,
+                &P::quit(handle, None)?,
+            ],
+        )?;
+        let edit = Submenu::with_items(
+            handle,
+            "Edit",
+            true,
+            &[
+                &P::undo(handle, None)?,
+                &P::redo(handle, None)?,
+                &P::separator(handle)?,
+                &P::cut(handle, None)?,
+                &P::copy(handle, None)?,
+                &P::paste(handle, None)?,
+                &P::select_all(handle, None)?,
+            ],
+        )?;
+        let view = Submenu::with_items(handle, "View", true, &[&P::fullscreen(handle, None)?])?;
+        let window = Submenu::with_items(
+            handle,
+            "Window",
+            true,
+            &[
+                &P::minimize(handle, None)?,
+                &P::maximize(handle, None)?,
+                &P::separator(handle)?,
+                &P::close_window(handle, None)?,
+            ],
+        )?;
+        Menu::with_items(handle, &[&app_menu, &edit, &view, &window])
+    }
 }
