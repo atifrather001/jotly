@@ -33,7 +33,7 @@ export interface EditorProps {
 }
 
 /** Older bodies (ENEX imports, templates) mark task items with data-checked only; Tiptap needs data-type="taskItem". */
-function normalizeHtml(html: string): string {
+export function normalizeHtml(html: string): string {
   if (!html || !html.includes('taskList')) return html;
   return html.replace(/<li(?![^>]*data-type=)([^>]*\bdata-checked=)/g, '<li data-type="taskItem"$1');
 }

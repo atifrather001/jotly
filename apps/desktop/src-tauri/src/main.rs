@@ -9,6 +9,7 @@ mod app_state;
 mod clipper;
 mod cloud_backup;
 mod commands;
+mod folder_sync;
 mod reminders;
 
 use app_state::AppState;
@@ -36,6 +37,12 @@ fn main() {
 
             // Automatic backup to a cloud-synced folder (OneDrive, iCloud, Drive, Dropbox).
             cloud_backup::spawn(data_dir.clone());
+
+            // Shared notebooks: live sync through a cloud-synced folder.
+            match folder_sync::init(&data_dir, &db_path) {
+                Ok(()) => folder_sync::spawn(app.handle().clone()),
+                Err(e) => tracing::warn!("shared notebooks unavailable: {e}"),
+            }
 
             // Loopback web-clipper channel (127.0.0.1, OS-assigned port).
             let token = uuid::Uuid::now_v7().to_string().replace('-', "");
@@ -178,6 +185,12 @@ fn main() {
             commands::list_cloud_snapshots,
             commands::restore_cloud_snapshot,
             commands::cloud_backup_status,
+            folder_sync::folder_sync_status,
+            folder_sync::folder_sync_share,
+            folder_sync::folder_sync_open,
+            folder_sync::folder_sync_stop,
+            folder_sync::folder_sync_discover,
+            folder_sync::folder_sync_now,
             commands::touch_activity,
             commands::check_auto_lock,
             commands::set_auto_lock,
@@ -208,6 +221,7 @@ fn main() {
             // Back up to the cloud folder on quit if anything changed, so a long
             // interval (e.g. every 10 hours) never loses the last session.
             if let tauri::RunEvent::Exit = event {
+                folder_sync::flush();
                 if let Ok(dir) = app.path().app_data_dir() {
                     cloud_backup::backup_if_changed(&dir);
                 }
