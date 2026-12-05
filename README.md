@@ -27,6 +27,65 @@ localStorage.
 For hot-reload dev mode, tests, budget checks and troubleshooting see
 [docs/user/running.md](docs/user/running.md).
 
+## Browser extension: Jotly Web Clipper
+
+Save web pages to Jotly from your browser. The extension lives in
+[`apps/clipper`](apps/clipper) and works with Chrome, Edge, Brave, Firefox and
+Safari (Manifest V3).
+
+### What it does
+
+Click the Jotly icon in the toolbar, pick a mode and click **Clip to Jotly**.
+**Alt+Shift+J** clips the current article without opening the popup.
+
+| Mode | What it saves |
+|------|---------------|
+| Article | The main text of the page, without menus, ads and sidebars |
+| Full page | The whole page, with the boilerplate stripped |
+| Selection | Only the text you selected |
+| Bookmark | Title, link and the page's description |
+| Screenshot | An image of the visible part of the page, as an attachment |
+
+Each clip becomes a new note. Images in Article and Full page clips are
+downloaded and stored with the note, so the note still works if the site
+changes or goes offline.
+
+### Install
+
+The extension isn't in the Chrome Web Store, Edge Add-ons, Firefox Add-ons or
+the Mac App Store yet. Load it from a copy of this repository:
+
+| Browser | Steps |
+|---------|-------|
+| Chrome, Edge, Brave | Open `chrome://extensions` (`edge://extensions` in Edge), turn on **Developer mode**, click **Load unpacked** and pick the `apps/clipper` folder. |
+| Firefox | Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick `apps/clipper/manifest.json`. Firefox removes temporary add-ons when it quits. |
+| Safari (Mac) | Needs Xcode. Run `xcrun safari-web-extension-converter apps/clipper`, build and run the project it creates, then turn on the extension in Safari → Settings → Extensions. |
+
+### How it connects to Jotly
+
+The extension sends each clip to the first of these that works:
+
+1. **The Jotly app on the same computer.** Open Jotly → **Settings → Web
+   clipper** to see the port (usually 48613) and the pairing code. In the
+   extension, right-click the Jotly icon → **Options**, enter both and click
+   **Pair**. You only do this once: the port and code stay the same when Jotly
+   restarts. The app listens on `127.0.0.1` only, so nothing is reachable from
+   the network, and it accepts requests only from browser extensions that
+   carry the paired token. After 20 wrong pairing codes it stops accepting
+   pairing until Jotly restarts.
+2. **Your Jotly sync server**, if you entered its address and a token in the
+   extension's Settings ([self-hosting guide](docs/self-hosting.md)).
+3. **A queue in the browser** when neither is reachable, for example while
+   Jotly is closed. Queued clips are sent when the browser starts, every
+   minute, or when you click **Flush queue** in Settings. They are never
+   dropped after a failed send.
+
+If another program already uses port 48613, Jotly picks a free port, keeps it
+for later launches and shows it in Settings; pair the extension again with
+that port.
+
+More detail for developers is in [`apps/clipper/README.md`](apps/clipper/README.md).
+
 ## Status
 
 All 11 phases are implemented. See [docs/definition-of-done.md](docs/definition-of-done.md)
