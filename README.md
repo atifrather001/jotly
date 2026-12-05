@@ -41,6 +41,7 @@ for the requirement-by-requirement status and known limitations, and
 | Tasks, RRULE recurrences, reminders, 20 templates | done |
 | Import (.enex/Markdown/HTML/media), export (MD/JSON/ENEX/HTML/PDF), backups | done |
 | #hashtag tags, Markdown paste/import, backup to OneDrive/iCloud/Google Drive/Dropbox folder | done |
+| Shared notebooks: one notebook open on several computers, live-synced through a OneDrive/iCloud/Google Drive/Dropbox folder ([guide](docs/user/shared-notebooks.md)) | done |
 | Security: XChaCha20-Poly1305, Argon2id, lock, auto-lock, sanitizer | done |
 | Sync: Yjs CRDT, HLC, axum server, Postgres/S3 compose, offline queue | done |
 | Sharing: public links, roles, presence, comments | done |
@@ -73,6 +74,7 @@ jotly/
     jotly-store/    # SQLite schema, migrations, repositories
     jotly-search/   # FTS5 indexing, query parser, ranking
     jotly-sync/     # CRDT + HLC sync protocol
+    jotly-folder-sync/ # shared notebooks through a cloud-synced folder
     jotly-crypto/   # key management, per-note/library encryption
     jotly-ocr/      # platform OCR adapters (macOS Vision, Windows OCR)
     jotly-import/   # .enex, Markdown, HTML, plain text importers

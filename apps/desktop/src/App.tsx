@@ -1,5 +1,6 @@
 import { AboutDialog } from './components/About';
 import { TemplatePicker } from './components/TemplatePicker';
+import { SharedNotebookDialog } from './components/SharedNotebookDialog';
 import { Show, Switch, Match, createSignal, onMount, onCleanup } from 'solid-js';
 
 // Views
@@ -128,6 +129,7 @@ export function App() {
       </Show>
       <AboutDialog app={app} />
       <TemplatePicker app={app} />
+      <SharedNotebookDialog app={app} />
       <DialogHost app={app} />
       <ToastHost app={app} />
     </>

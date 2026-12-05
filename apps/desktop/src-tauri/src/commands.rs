@@ -56,6 +56,10 @@ pub struct NoteDto {
     pub deleted_at: Option<String>,
     pub encrypted: bool,
     pub created: String,
+    /// Set by `update_note` when the saved body was merged with changes that
+    /// reached the library meanwhile (another computer): the editor shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_html: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -125,6 +129,7 @@ pub fn update_notebook(
     stack: Option<String>,
     color: Option<String>,
 ) -> Result<NotebookDto, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_core::Notebook;
     use jotly_store::NotebookRepo;
     use chrono::Utc;
@@ -151,6 +156,7 @@ pub fn update_notebook(
 
 #[tauri::command]
 pub fn delete_notebook(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::NotebookRepo;
     let uuid = parse_id(&id)?;
     let conn = open_db(&state)?;
@@ -160,6 +166,7 @@ pub fn delete_notebook(state: State<'_, AppState>, id: String) -> Result<(), Str
 
 #[tauri::command]
 pub fn restore_notebook(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::NotebookRepo;
     let uuid = parse_id(&id)?;
     let conn = open_db(&state)?;
@@ -221,6 +228,7 @@ pub fn update_tag(
     parent_id: Option<String>,
     color: Option<String>,
 ) -> Result<TagDto, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_core::Tag;
     use jotly_store::TagRepo;
     use chrono::Utc;
@@ -248,6 +256,7 @@ pub fn update_tag(
 
 #[tauri::command]
 pub fn delete_tag(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::TagRepo;
     let uuid = parse_id(&id)?;
     let conn = open_db(&state)?;
@@ -274,6 +283,7 @@ pub fn create_note(
     notebook_id: Option<String>,
     body_html: Option<String>,
 ) -> Result<NoteDto, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_core::Note;
     use jotly_store::NoteRepo;
     use chrono::Utc;
@@ -299,6 +309,7 @@ pub fn create_note(
         pinned: note.pinned,
         encrypted: note.encrypted,
         created: note.created.to_rfc3339(),
+        body_html: None,
         deleted_at: None,
     })
 }
@@ -318,6 +329,7 @@ pub fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteDto>, String> {
         pinned: n.pinned,
         encrypted: n.encrypted,
         created: n.created.to_rfc3339(),
+        body_html: None,
         deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
     }).collect())
 }
@@ -337,6 +349,7 @@ pub fn list_trashed_notes(state: State<'_, AppState>) -> Result<Vec<NoteDto>, St
         pinned: n.pinned,
         encrypted: n.encrypted,
         created: n.created.to_rfc3339(),
+        body_html: None,
         deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
     }).collect())
 }
@@ -357,6 +370,7 @@ pub fn get_note(state: State<'_, AppState>, id: String) -> Result<Option<NoteDto
         pinned: n.pinned,
         encrypted: n.encrypted,
         created: n.created.to_rfc3339(),
+        body_html: None,
         deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
     }))
 }
@@ -370,8 +384,9 @@ pub fn update_note(
     notebook_id: Option<String>,
     pinned: Option<bool>,
     body_html: Option<String>,
+    base_html: Option<String>,
+    base_title: Option<String>,
 ) -> Result<NoteDto, String> {
-    use jotly_core::Note;
     use jotly_store::NoteRepo;
     use chrono::Utc;
 
@@ -383,14 +398,39 @@ pub fn update_note(
     if note.encrypted {
         return Err("note is encrypted; decrypt it before editing".into());
     }
-    note.title = title;
+    // A title the editor didn't touch must not undo a rename made on another
+    // computer while the note was open.
+    if base_title.as_deref() != Some(title.as_str()) || base_title.as_deref() == Some(note.title.as_str()) {
+        note.title = title;
+    }
     note.notebook_id = nb_id;
-    let (ydoc, text) = body_storage(&body, body_html.as_deref());
+    let (mut ydoc, mut text) = body_storage(&body, body_html.as_deref());
+    // The editor started from `base_html`. If the library changed since (a
+    // shared notebook brought another computer's edit), merge both changes
+    // instead of overwriting the other computer's text.
+    let mut merged_html = None;
+    if let (Some(base), Some(_)) = (base_html.as_deref(), body_html.as_deref()) {
+        let raw = String::from_utf8(note.body_ydoc.clone()).unwrap_or_default();
+        if looks_like_html(&raw) {
+            let current = jotly_core::sanitize::sanitize(&raw);
+            let base = jotly_core::sanitize::sanitize(base);
+            if current != base {
+                let ours = String::from_utf8(ydoc.clone()).unwrap_or_default();
+                let merged = jotly_folder_sync::merge3(&base, &ours, &current);
+                if merged != ours {
+                    text = html_to_text(&merged);
+                    ydoc = merged.clone().into_bytes();
+                    merged_html = Some(merged);
+                }
+            }
+        }
+    }
     note.body_ydoc = ydoc;
     note.body_text = text;
     note.updated = Utc::now();
     if let Some(p) = pinned { note.pinned = p; }
     repo.update(&note).map_err(|e| e.to_string())?;
+    crate::folder_sync::kick();
     Ok(NoteDto {
         id: note.id.to_string(),
         notebook_id: note.notebook_id.map(|i| i.to_string()),
@@ -400,12 +440,14 @@ pub fn update_note(
         pinned: note.pinned,
         encrypted: note.encrypted,
         created: note.created.to_rfc3339(),
+        body_html: merged_html,
         deleted_at: note.deleted_at.map(|d| d.to_rfc3339()),
     })
 }
 
 #[tauri::command]
 pub fn soft_delete_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::NoteRepo;
     let uuid = parse_id(&id)?;
     let conn = open_db(&state)?;
@@ -415,6 +457,7 @@ pub fn soft_delete_note(state: State<'_, AppState>, id: String) -> Result<(), St
 
 #[tauri::command]
 pub fn restore_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::NoteRepo;
     let uuid = parse_id(&id)?;
     let conn = open_db(&state)?;
@@ -428,6 +471,7 @@ pub fn move_note(
     id: String,
     notebook_id: Option<String>,
 ) -> Result<NoteDto, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_core::Note;
     use jotly_store::NoteRepo;
     use chrono::Utc;
@@ -449,6 +493,7 @@ pub fn move_note(
         pinned: note.pinned,
         encrypted: note.encrypted,
         created: note.created.to_rfc3339(),
+        body_html: None,
         deleted_at: note.deleted_at.map(|d| d.to_rfc3339()),
     })
 }
@@ -459,6 +504,7 @@ pub fn set_note_tags(
     note_id: String,
     tag_ids: Vec<String>,
 ) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::NoteTagRepo;
     let uuid = parse_id(&note_id)?;
     let parsed_tags: Result<Vec<EntityId>, _> = tag_ids.iter().map(|s| parse_id(s)).collect();
@@ -519,6 +565,7 @@ pub fn search_notes(state: State<'_, AppState>, query: String) -> Result<Vec<Sea
                 deleted_at: row.get::<_, Option<String>>(11).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
                 encrypted: row.get::<_, i32>(8).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))? != 0,
                 created: row.get::<_, String>(5).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+                body_html: None,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -630,6 +677,7 @@ pub fn get_note_content(state: State<'_, AppState>, id: String) -> Result<NoteCo
 /// Permanently delete a note that is in the trash.
 #[tauri::command]
 pub fn purge_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::NoteRepo;
     let uuid = parse_id(&id)?;
     let conn = open_db(&state)?;
@@ -639,6 +687,7 @@ pub fn purge_note(state: State<'_, AppState>, id: String) -> Result<(), String> 
 /// Permanently delete every note in the trash. Returns the number removed.
 #[tauri::command]
 pub fn empty_trash(state: State<'_, AppState>) -> Result<usize, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::NoteRepo;
     let conn = open_db(&state)?;
     let repo = NoteRepo::new(&conn);
@@ -805,6 +854,7 @@ pub fn get_note_backlinks(state: State<'_, AppState>, note_id: String) -> Result
             pinned: n.pinned,
             encrypted: n.encrypted,
             created: n.created.to_rfc3339(),
+            body_html: None,
             deleted_at: n.deleted_at.map(|d| d.to_rfc3339()),
         })
         .collect())
@@ -1480,6 +1530,7 @@ pub fn snapshot_note(state: State<'_, AppState>, note_id: String, author: Option
 /// Restore a note body from a snapshot (the current body is snapshotted first).
 #[tauri::command]
 pub fn restore_note_version(state: State<'_, AppState>, version_id: String) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_core::NoteVersion;
     use jotly_store::{NoteRepo, NoteVersionRepo};
     let vid = parse_id(&version_id)?;
@@ -1519,6 +1570,7 @@ pub struct ImportSummary {
 /// notes go into that notebook (created if it does not exist).
 #[tauri::command]
 pub fn import_enex_cmd(state: State<'_, AppState>, xml: String, notebook_name: Option<String>) -> Result<ImportSummary, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::{AttachmentRepo, NoteRepo, NoteTagRepo, NotebookRepo, TagRepo};
     let mut result = jotly_import::import_enex(&xml).map_err(|e| e.to_string())?;
     let conn = open_db(&state)?;
@@ -1799,6 +1851,7 @@ pub fn set_auto_lock(state: State<'_, AppState>, secs: u64) -> Result<(), String
 /// from the row so it is not searchable or visible in the DB file.
 #[tauri::command]
 pub fn encrypt_note_cmd(state: State<'_, AppState>, note_id: String) -> Result<(), String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_crypto::{encrypt_note, payload_to_bytes};
     use jotly_store::NoteRepo;
 
@@ -1829,6 +1882,7 @@ pub fn encrypt_note_cmd(state: State<'_, AppState>, note_id: String) -> Result<(
 /// Decrypt a note's body back to plaintext (requires an unlocked session).
 #[tauri::command]
 pub fn decrypt_note_cmd(state: State<'_, AppState>, note_id: String) -> Result<String, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_crypto::{decrypt_note, payload_from_bytes};
     use jotly_store::NoteRepo;
 
@@ -2194,6 +2248,7 @@ pub fn ai_build_prompt(
 /// Parse a tag suggestion and attach the tags to the note.
 #[tauri::command]
 pub fn ai_apply_tags(state: State<'_, AppState>, note_id: String, response: String) -> Result<Vec<String>, String> {
+    let _sync = crate::folder_sync::KickOnDrop;
     use jotly_store::{NoteTagRepo, TagRepo};
 
     let tags = jotly_ai::parse_tags(&response);
@@ -2320,7 +2375,8 @@ pub fn list_cloud_snapshots(state: State<'_, AppState>) -> Result<Vec<crate::clo
 /// Replace the local library with a snapshot from the backup folder.
 #[tauri::command]
 pub fn restore_cloud_snapshot(state: State<'_, AppState>, path: String) -> Result<(), String> {
-    crate::cloud_backup::restore(&data_dir(&state)?, std::path::Path::new(&path))
+    let dir = data_dir(&state)?;
+    crate::folder_sync::replacing_library(|| crate::cloud_backup::restore(&dir, std::path::Path::new(&path)))
 }
 
 // ── About ───────────────────────────────────────────────────────────────────

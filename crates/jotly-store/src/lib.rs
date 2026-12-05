@@ -29,6 +29,9 @@ pub fn open<P: AsRef<Path>>(path: P) -> DomainResult<Connection> {
     let path = path.as_ref();
     let mut conn = Connection::open_with_flags(path, OpenFlags::default())
         .map_err(|e| DomainError::Storage(e.to_string()))?;
+    // The app, the reminder scheduler and folder sync open their own
+    // connections: wait for a moment instead of failing when another writes.
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| DomainError::Storage(e.to_string()))?;
     conn.pragma_update(None, "journal_mode", &"wal")?;
     conn.pragma_update(None, "synchronous", &"NORMAL")?;
     conn.pragma_update(None, "foreign_keys", &"ON")?;

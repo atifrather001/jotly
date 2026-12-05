@@ -2,7 +2,7 @@ import { For, Show, createMemo, createSignal } from 'solid-js';
 import type { App, View } from '../stores/app';
 import { isTauri } from '../lib/api';
 import {
-  IconBook, IconChevron, IconEdit, IconHome, IconMoon, IconNote, IconPlus, IconSearch, IconSettings,
+  IconBook, IconChevron, IconCloud, IconEdit, IconHome, IconMoon, IconNote, IconPlus, IconSearch, IconSettings,
   IconStar, IconSun, IconTag, IconTasks, IconTrash, IconX,
 } from '../components/Icons';
 
@@ -82,6 +82,11 @@ export function Sidebar(props: { app: App }) {
               <span style={{ transform: nbOpen() ? 'none' : 'rotate(-90deg)', display: 'inline-flex' }}><IconChevron size={12} /></span>
               NOTEBOOKS
             </button>
+            <Show when={isTauri()}>
+              <button title="Open a notebook shared from another computer" aria-label="Open shared notebook" onClick={() => app.setSharedDialog({ mode: 'open' })}>
+                <IconCloud size={14} />
+              </button>
+            </Show>
             <button title="New notebook" aria-label="New notebook" onClick={newNotebook}>
               <IconPlus size={14} />
             </button>
@@ -97,9 +102,30 @@ export function Sidebar(props: { app: App }) {
                   onClick={() => app.openFilter({ kind: 'notebook', id: nb.id })}
                   onKeyDown={(e) => e.key === 'Enter' && app.openFilter({ kind: 'notebook', id: nb.id })}
                 >
-                  <IconBook /> <span class="label">{nb.name}</span>
+                  <Show when={app.sharedInfo(nb.id)} fallback={<IconBook />}>
+                    {(sh) => (
+                      <span class="nb-shared" classList={{ 'sync-error': !!sh().last_error }} title={sh().last_error ? `Sync problem: ${sh().last_error}` : `Shared between computers through ${sh().folder}`}>
+                        <IconCloud />
+                      </span>
+                    )}
+                  </Show>
+                  <span class="label">{nb.name}</span>
                   <span class="count">{app.countForNotebook(nb.id)}</span>
                   <span class="row-actions">
+                    <Show when={isTauri()}>
+                      <button
+                        class="icon-btn"
+                        style={{ width: '22px', height: '22px' }}
+                        title={app.sharedInfo(nb.id) ? 'Shared notebook: status' : 'Share between computers (OneDrive, iCloud, Google Drive, Dropbox)'}
+                        aria-label={`Share ${nb.name} between computers`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          app.setSharedDialog({ mode: 'share', notebookId: nb.id });
+                        }}
+                      >
+                        <IconCloud size={13} />
+                      </button>
+                    </Show>
                     <button
                       class="icon-btn"
                       style={{ width: '22px', height: '22px' }}
@@ -122,7 +148,9 @@ export function Sidebar(props: { app: App }) {
                         e.stopPropagation();
                         const c = app.countForNotebook(nb.id);
                         const ok = await app.confirmAction(`Delete "${nb.name}"?`, {
-                          message: c ? `Its ${c} note${c === 1 ? '' : 's'} will be moved to the trash.` : 'This notebook is empty.',
+                          message:
+                            (c ? `Its ${c} note${c === 1 ? '' : 's'} will be moved to the trash.` : 'This notebook is empty.') +
+                            (app.sharedInfo(nb.id) ? ' It stops syncing on this computer only: your other computers keep the shared notebook.' : ''),
                           confirmLabel: 'Delete notebook',
                           danger: true,
                         });

@@ -34,6 +34,35 @@ export interface Note {
   pinned: boolean;
   encrypted?: boolean;
   deleted_at?: string;
+  /** Only from saves: the body after merging another computer's changes. */
+  body_html?: string;
+}
+
+/** A notebook shared through a cloud-synced folder. */
+export interface SharedNotebook {
+  notebook_id: string;
+  notebook_name: string;
+  folder: string;
+  linked_at: string;
+  last_sync: string | null;
+  last_error: string | null;
+  notes: number;
+  devices: { device_id: string; name: string; platform: string; last_seen: string; this_device: boolean }[];
+}
+
+export interface FoundSharedNotebook {
+  folder: string;
+  notebook_id: string;
+  name: string;
+  devices: string[];
+  linked: boolean;
+}
+
+export interface SyncReport {
+  changed_notes: string[];
+  notebooks_changed: boolean;
+  tags_changed: boolean;
+  errors: string[];
 }
 
 export interface SavedSearch {
@@ -426,6 +455,9 @@ function useApp() {
   /** Deleting a notebook moves its notes to the trash (like Evernote). */
   async function deleteNotebook(id: string) {
     try {
+      // A shared notebook stops syncing here first, so deleting it on this
+      // computer doesn't put its notes in the trash on the other computers.
+      if (sharedInfo(id)) await stopSharing(id);
       for (const n of notes.filter((x) => x.notebook_id === id)) await invoke('soft_delete_note', { id: n.id });
       await invoke('delete_notebook', { id });
       setNotebooks((prev) => prev.filter((n) => n.id !== id));
@@ -510,12 +542,17 @@ function useApp() {
     }
   }
 
-  async function updateNote(id: string, title: string, body: string, notebook_id?: string, pinned?: boolean, bodyHtml?: string) {
+  async function updateNote(
+    id: string, title: string, body: string, notebook_id?: string, pinned?: boolean, bodyHtml?: string,
+    baseHtml?: string | null, baseTitle?: string | null,
+  ) {
     try {
       const note: Note = await invoke('update_note', {
         id, title, body, notebookId: notebook_id ?? null, pinned: pinned ?? null, bodyHtml: bodyHtml ?? null,
+        baseHtml: baseHtml ?? null, baseTitle: baseTitle ?? null,
       });
-      setNotes((prev) => prev.map((n) => (n.id === id ? note : n)));
+      const { body_html: _merged, ...plain } = note;
+      setNotes((prev) => prev.map((n) => (n.id === id ? plain : n)));
       return note;
     } catch (e) {
       console.error('updateNote', e);
@@ -529,13 +566,16 @@ function useApp() {
   }
 
   /** Persist title + rich body from the editor. */
-  async function saveNoteContent(id: string, title: string, html: string, text: string) {
+  /** `baseHtml`/`baseTitle`: what the editor started from, so the backend can
+   *  merge a change that arrived from another computer in the meantime. */
+  async function saveNoteContent(id: string, title: string, html: string, text: string, baseHtml?: string | null, baseTitle?: string | null) {
     const n = notes.find((x) => x.id === id);
     if (!n) return;
     setSaveState('saving');
     try {
-      await updateNote(id, title, text, n.notebook_id, n.pinned, html);
+      const saved = await updateNote(id, title, text, n.notebook_id, n.pinned, html, baseHtml, baseTitle);
       setSaveState('saved');
+      return saved;
     } catch (e) {
       setSaveState('error');
       fail('Could not save note', e);
@@ -933,6 +973,71 @@ function useApp() {
     await loadAll();
     return { imported, failed };
   }
+  // ── Shared notebooks (live sync through a cloud-synced folder) ──
+  const [sharedNotebooks, setSharedNotebooks] = createSignal<SharedNotebook[]>([]);
+  const [remoteChange, setRemoteChange] = createSignal<{ ids: string[]; seq: number }>({ ids: [], seq: 0 });
+  const [sharedDialog, setSharedDialog] = createSignal<null | { mode: 'share'; notebookId: string } | { mode: 'open' }>(null);
+  async function loadSharedNotebooks() {
+    if (!isTauri()) return;
+    try {
+      setSharedNotebooks((await invoke('folder_sync_status')) as SharedNotebook[]);
+    } catch (e) {
+      console.error('folder_sync_status', e);
+    }
+  }
+  const sharedInfo = (notebookId: string | undefined) => (notebookId ? sharedNotebooks().find((s) => s.notebook_id === notebookId) : undefined);
+  async function shareNotebook(notebookId: string, folder: string) {
+    const r = (await invoke('folder_sync_share', { notebookId, folder })) as { notebook_id: string; name: string; folder: string };
+    await loadSharedNotebooks();
+    return r;
+  }
+  async function openSharedNotebook(folder: string) {
+    const r = (await invoke('folder_sync_open', { folder })) as { notebook_id: string; name: string; folder: string };
+    await loadAll();
+    await loadSharedNotebooks();
+    openFilter({ kind: 'notebook', id: r.notebook_id });
+    return r;
+  }
+  async function stopSharing(notebookId: string) {
+    await invoke('folder_sync_stop', { notebookId });
+    await loadSharedNotebooks();
+  }
+  async function discoverSharedNotebooks(extra?: string) {
+    return (await invoke('folder_sync_discover', { extra: extra ?? null })) as FoundSharedNotebook[];
+  }
+  async function syncNow() {
+    const r = (await invoke('folder_sync_now')) as SyncReport;
+    await loadSharedNotebooks();
+    return r;
+  }
+  async function onRemoteSync(r: SyncReport) {
+    await Promise.all([
+      r.notebooks_changed ? loadNotebooks() : Promise.resolve(),
+      r.tags_changed ? loadTags() : Promise.resolve(),
+      r.changed_notes.length ? reloadNotesQuietly() : Promise.resolve(),
+      r.changed_notes.length || r.tags_changed ? loadNoteTags() : Promise.resolve(),
+    ]);
+    if (r.changed_notes.length && view() === 'trash') await loadTrash();
+    setRemoteChange((p) => ({ ids: r.changed_notes, seq: p.seq + 1 }));
+    void loadSharedNotebooks();
+  }
+  /** Like loadNotes, without the loading state (the list must not flicker). */
+  async function reloadNotesQuietly() {
+    try {
+      const list: Note[] = await invoke('list_notes');
+      setNotes(reconcile(list.filter((n) => !n.deleted_at), { key: 'id' }));
+    } catch (e) {
+      console.error('reloadNotes', e);
+    }
+  }
+  if (isTauri()) {
+    void import('@tauri-apps/api/event').then(({ listen }) =>
+      listen<SyncReport>('folder-sync://changed', (e) => void onRemoteSync(e.payload)),
+    );
+    void loadSharedNotebooks();
+    window.setInterval(() => void loadSharedNotebooks(), 20_000);
+  }
+
   // ── Cloud folder backup ──
   async function getCloudBackup() {
     return (await invoke('get_cloud_backup')) as CloudBackupConfig;
@@ -1264,6 +1369,17 @@ function useApp() {
     detectCloudFolders,
     listCloudSnapshots,
     restoreCloudSnapshot,
+    sharedNotebooks,
+    loadSharedNotebooks,
+    sharedInfo,
+    shareNotebook,
+    openSharedNotebook,
+    stopSharing,
+    discoverSharedNotebooks,
+    syncNow,
+    remoteChange,
+    sharedDialog,
+    setSharedDialog,
     encryptNote,
     decryptNote,
     createShare,
