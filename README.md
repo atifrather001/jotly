@@ -65,21 +65,24 @@ the Mac App Store yet. Load it from a copy of this repository:
 
 The extension sends each clip to the first of these that works:
 
-1. **The Jotly app on the same computer.** The app listens on `127.0.0.1`
-   only, on a port the system picks, so nothing is reachable from the network.
-   Pair once in the extension's **Settings** page by entering the app's port
-   and pairing code. Every request carries the per-install token, and the app
-   refuses requests without it or from anything other than a browser extension.
+1. **The Jotly app on the same computer.** Open Jotly → **Settings → Web
+   clipper** to see the port (usually 48613) and the pairing code. In the
+   extension, right-click the Jotly icon → **Options**, enter both and click
+   **Pair**. You only do this once: the port and code stay the same when Jotly
+   restarts. The app listens on `127.0.0.1` only, so nothing is reachable from
+   the network, and it accepts requests only from browser extensions that
+   carry the paired token. After 20 wrong pairing codes it stops accepting
+   pairing until Jotly restarts.
 2. **Your Jotly sync server**, if you entered its address and a token in the
    extension's Settings ([self-hosting guide](docs/self-hosting.md)).
-3. **A queue in the browser** when neither is reachable. Queued clips are sent
-   when the browser starts, every minute, or when you click **Flush queue** in
-   Settings. They are never dropped after a failed send.
+3. **A queue in the browser** when neither is reachable, for example while
+   Jotly is closed. Queued clips are sent when the browser starts, every
+   minute, or when you click **Flush queue** in Settings. They are never
+   dropped after a failed send.
 
-> **Known limitation:** the Jotly app doesn't show the port and pairing code
-> anywhere yet, and both change each time the app starts. Until that screen
-> is added, pairing with the desktop app isn't practical; clips go to the sync
-> server if one is set up, and otherwise wait in the queue.
+If another program already uses port 48613, Jotly picks a free port, keeps it
+for later launches and shows it in Settings; pair the extension again with
+that port.
 
 More detail for developers is in [`apps/clipper/README.md`](apps/clipper/README.md).
 

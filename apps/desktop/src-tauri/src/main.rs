@@ -44,11 +44,16 @@ fn main() {
                 Err(e) => tracing::warn!("shared notebooks unavailable: {e}"),
             }
 
-            // Loopback web-clipper channel (127.0.0.1, OS-assigned port).
-            let token = uuid::Uuid::now_v7().to_string().replace('-', "");
-            match clipper::start(db_path.clone(), data_dir.join("blobs-root"), token.clone()) {
+            // Loopback web-clipper channel (127.0.0.1). The port and token are
+            // kept between launches so a paired extension keeps working.
+            let mut clip_cfg = clipper::load_config(&data_dir);
+            match clipper::start(db_path.clone(), data_dir.join("blobs-root"), clip_cfg.token.clone(), clip_cfg.port) {
                 Ok(srv) => {
-                    state.set_clipper(srv.addr.port(), token);
+                    clip_cfg.port = srv.addr.port();
+                    if let Err(e) = clipper::save_config(&data_dir, &clip_cfg) {
+                        tracing::warn!("could not save web clipper settings: {e}");
+                    }
+                    state.set_clipper(srv.addr.port(), clip_cfg.token);
                     info!("web clipper loopback on 127.0.0.1:{}", srv.addr.port());
                 }
                 Err(e) => tracing::warn!("web clipper failed to start: {e}"),

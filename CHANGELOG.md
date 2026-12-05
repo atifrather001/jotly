@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.0] — 2026-12-05 — Web clipper pairing
+
+### Added
+- Settings → Web clipper shows the port and pairing code for the Jotly Web
+  Clipper browser extension, with Copy buttons.
+- README section on the browser extension: what it does, supported browsers,
+  how to install it and how it connects to Jotly.
+
+### Changed
+- The clipper's port and pairing code now stay the same when Jotly restarts
+  (saved in `clipper.json`), so the extension only needs pairing once. Jotly
+  tries port 48613 first and keeps whatever port it ends up using.
+- Pairing tokens are 128-bit random values instead of time-based IDs.
+- Pairing only answers browser extensions and stops after 20 wrong codes
+  until Jotly restarts.
+
 ## [0.15.0] — 2026-12-04 — Templates, find in note and multi-select
 
 ### Added

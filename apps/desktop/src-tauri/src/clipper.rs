@@ -1,11 +1,16 @@
 //! Loopback web-clipper channel.
 //!
-//! The browser extension talks to the desktop app over `127.0.0.1:<random port>`.
+//! The browser extension talks to the desktop app over `127.0.0.1:<port>`.
 //! Every request must carry a per-install `X-Jotly-Token` and an extension
 //! `Origin`; anything else is rejected before any note is created.
+//!
+//! The port and token are saved in `clipper.json` in the app data folder, so a
+//! paired extension keeps working after Jotly restarts. The pairing code shown
+//! in Settings is the first 8 characters of the token.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use axum::{
@@ -28,6 +33,49 @@ pub struct ClipState {
     pub token: Arc<String>,
     pub db_path: PathBuf,
     pub blob_root: PathBuf,
+    /// Wrong pairing codes since start; pairing stops after `MAX_PAIR_FAILURES`.
+    pub pair_failures: Arc<AtomicU32>,
+}
+
+/// Port tried first on a new install, so most people see the same number.
+pub const DEFAULT_PORT: u16 = 48613;
+/// Wrong pairing codes allowed before pairing is refused until Jotly restarts.
+pub const MAX_PAIR_FAILURES: u32 = 20;
+const CONFIG_FILE: &str = "clipper.json";
+
+/// What is saved between launches.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClipperConfig {
+    pub port: u16,
+    pub token: String,
+}
+
+/// A new random token: 32 hex characters (128 bits) from the OS generator.
+pub fn new_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Read the saved port and token, or make new ones on first run.
+pub fn load_config(data_dir: &Path) -> ClipperConfig {
+    std::fs::read(data_dir.join(CONFIG_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<ClipperConfig>(&b).ok())
+        .filter(|c| c.token.len() >= 16 && c.token.chars().all(|ch| ch.is_ascii_hexdigit()))
+        .unwrap_or_else(|| ClipperConfig { port: DEFAULT_PORT, token: new_token() })
+}
+
+/// Save the port and token for the next launch.
+pub fn save_config(data_dir: &Path, cfg: &ClipperConfig) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(cfg).map_err(|e| e.to_string())?;
+    std::fs::write(data_dir.join(CONFIG_FILE), json).map_err(|e| e.to_string())
+}
+
+/// The pairing code for a token: its first 8 characters.
+pub fn pairing_code(token: &str) -> String {
+    token.get(..8).unwrap_or(token).to_string()
 }
 
 /// A running clipper server handle.
@@ -132,12 +180,20 @@ async fn health() -> Json<HealthResponse> {
     Json(HealthResponse { ok: true, service: "jotly-clipper" })
 }
 
-async fn pair(State(state): State<ClipState>, Json(req): Json<PairRequest>) -> impl IntoResponse {
-    // The pairing code is the token prefix (shown once in Settings).
-    let expected = state.token.as_str().get(..8).unwrap_or("");
-    if !expected.is_empty() && req.code.trim() == expected {
+async fn pair(State(state): State<ClipState>, headers: HeaderMap, Json(req): Json<PairRequest>) -> impl IntoResponse {
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    if !origin_allowed(origin) {
+        return (StatusCode::FORBIDDEN, Json(PairResponse { ok: false, token: None }));
+    }
+    if state.pair_failures.load(Ordering::Relaxed) >= MAX_PAIR_FAILURES {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(PairResponse { ok: false, token: None }));
+    }
+    // The pairing code is the token prefix, shown in Settings → Web clipper.
+    let expected = pairing_code(&state.token);
+    if expected.len() == 8 && req.code.trim().eq_ignore_ascii_case(&expected) {
         (StatusCode::OK, Json(PairResponse { ok: true, token: Some((*state.token).clone()) }))
     } else {
+        state.pair_failures.fetch_add(1, Ordering::Relaxed);
         (StatusCode::UNAUTHORIZED, Json(PairResponse { ok: false, token: None }))
     }
 }
@@ -229,13 +285,29 @@ fn persist_clip(state: &ClipState, req: &ClipRequest) -> Result<(Uuid, usize), S
     Ok((note_id, stored))
 }
 
-/// Start the loopback clipper server on an OS-assigned port.
-pub fn start(db_path: PathBuf, blob_root: PathBuf, token: String) -> Result<ClipperServer, String> {
-    let state = ClipState { token: Arc::new(token.clone()), db_path, blob_root };
+/// Bind 127.0.0.1 on the preferred port, or on any free port if it is taken.
+pub fn bind_loopback(preferred: u16) -> Result<std::net::TcpListener, String> {
+    if preferred != 0 {
+        if let Ok(l) = std::net::TcpListener::bind(("127.0.0.1", preferred)) {
+            return Ok(l);
+        }
+        tracing::warn!("web clipper port {preferred} is in use; picking another");
+    }
+    std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())
+}
+
+/// Start the loopback clipper server on the saved port (or a free one).
+pub fn start(db_path: PathBuf, blob_root: PathBuf, token: String, preferred_port: u16) -> Result<ClipperServer, String> {
+    let state = ClipState {
+        token: Arc::new(token.clone()),
+        db_path,
+        blob_root,
+        pair_failures: Arc::new(AtomicU32::new(0)),
+    };
     let app = router(state);
 
     // Bind synchronously so the caller learns the port immediately.
-    let std_listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+    let std_listener = bind_loopback(preferred_port)?;
     std_listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let addr = std_listener.local_addr().map_err(|e| e.to_string())?;
 
@@ -272,6 +344,7 @@ mod tests {
             token: Arc::new("testtoken123456".into()),
             db_path: dir.join("jotly.db"),
             blob_root: dir.join("blobs-root"),
+            pair_failures: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -354,12 +427,67 @@ mod tests {
     async fn pair_requires_correct_code() {
         let dir = tempfile::tempdir().unwrap();
         let app = router(test_state(dir.path()));
-        let (status, body) = call(&app, Method::POST, "/pair", None, None, serde_json::json!({ "code": "testtoke" })).await;
+        let ext = Some("chrome-extension://abc");
+        let (status, body) = call(&app, Method::POST, "/pair", ext, None, serde_json::json!({ "code": "testtoke" })).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["ok"], true);
+        assert_eq!(body["token"], "testtoken123456");
 
-        let (status, _) = call(&app, Method::POST, "/pair", None, None, serde_json::json!({ "code": "nope" })).await;
+        let (status, _) = call(&app, Method::POST, "/pair", ext, None, serde_json::json!({ "code": "nope" })).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn pair_rejects_web_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = router(test_state(dir.path()));
+        let code = serde_json::json!({ "code": "testtoke" });
+        let (status, _) = call(&app, Method::POST, "/pair", None, None, code.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = call(&app, Method::POST, "/pair", Some("https://evil.example"), None, code).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn pair_locks_after_too_many_wrong_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = router(test_state(dir.path()));
+        let ext = Some("chrome-extension://abc");
+        for _ in 0..MAX_PAIR_FAILURES {
+            let (status, _) = call(&app, Method::POST, "/pair", ext, None, serde_json::json!({ "code": "deadbeef" })).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        // Even the right code is refused now, until Jotly restarts.
+        let (status, _) = call(&app, Method::POST, "/pair", ext, None, serde_json::json!({ "code": "testtoke" })).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[test]
+    fn config_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = load_config(dir.path());
+        assert_eq!(first.port, DEFAULT_PORT);
+        assert_eq!(first.token.len(), 32);
+        save_config(dir.path(), &first).unwrap();
+        assert_eq!(load_config(dir.path()), first);
+        assert_ne!(new_token(), new_token());
+    }
+
+    #[test]
+    fn corrupt_config_gets_a_new_token() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG_FILE), b"{not json").unwrap();
+        let cfg = load_config(dir.path());
+        assert_eq!(cfg.token.len(), 32);
+        assert_eq!(pairing_code(&cfg.token).len(), 8);
+    }
+
+    #[test]
+    fn falls_back_when_port_is_taken() {
+        let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let busy = held.local_addr().unwrap().port();
+        let l = bind_loopback(busy).unwrap();
+        assert_ne!(l.local_addr().unwrap().port(), busy);
     }
 
     #[test]

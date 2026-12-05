@@ -261,7 +261,7 @@ export async function mockInvoke(cmd: string, a: Record<string, any>): Promise<u
     case 'grant_access_cmd': return { id: uid(), target_type: a.targetType, target_id: a.targetId, role: a.role, created: now() };
     case 'shared_with_me_cmd': case 'get_presence_cmd': return [];
     case 'set_presence_cmd': return null;
-    case 'clipper_info': return { port: 0, token: '' };
+    case 'clipper_info': return { running: false, port: null, pairing_code: null };
     // ai
     case 'ai_get_settings': return db.ai;
     case 'ai_set_settings': db.ai = a.settings; return done(null);

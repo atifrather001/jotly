@@ -2630,6 +2630,7 @@ dependencies = [
  "jotly-search",
  "jotly-store",
  "jotly-sync",
+ "rand 0.8.8",
  "rusqlite",
  "serde",
  "serde_json",

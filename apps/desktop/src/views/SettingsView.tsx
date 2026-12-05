@@ -1,6 +1,6 @@
 import { createSignal, For, Show, onMount } from 'solid-js';
 import type { App } from '../stores/app';
-import { errorMessage, isTauri } from '../lib/api';
+import { call, errorMessage, isTauri } from '../lib/api';
 import type { CloudBackupConfig } from '../stores/app';
 import { SharedStatus } from '../components/SharedNotebookDialog';
 import { getHashtagMode, setHashtagMode, type HashtagMode } from '../lib/markdown';
@@ -218,6 +218,23 @@ export function SettingsView(props: { app: App }) {
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
   }
+
+  const [clipper, setClipper] = createSignal<{ running: boolean; port: number | null; pairing_code: string | null } | null>(null);
+  onMount(async () => {
+    try {
+      setClipper(await call('clipper_info'));
+    } catch {
+      setClipper({ running: false, port: null, pairing_code: null });
+    }
+  });
+  const copyText = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      app.toast(`${what} copied`, 'success');
+    } catch {
+      app.toast(`Couldn't copy the ${what.toLowerCase()}`, 'error');
+    }
+  };
 
   return (
     <section class="view" aria-label="Settings">
@@ -467,6 +484,35 @@ export function SettingsView(props: { app: App }) {
           </Show>
           <div class="text-caption text-fg-muted mt-2">
             Your live library stays on this computer; snapshots go to the cloud folder on your schedule and whenever you quit Jotly. Encrypted notes stay encrypted in snapshots and are left out of the Markdown copies. To use another Windows PC or Mac, install Jotly there, point it at the same folder and press Restore latest. Use one computer at a time: Jotly won't let one computer overwrite newer notes from another without asking.
+          </div>
+        </Show>
+      </section>
+
+      <section class="card mb-4" aria-label="Web clipper">
+        <div class="font-medium text-sm mb-2">Web clipper</div>
+        <Show
+          when={clipper()?.running}
+          fallback={
+            <div class="text-sm text-fg-muted">
+              {isTauri() ? "The web clipper isn't running. Restart Jotly to try again." : 'Demo mode: the web clipper needs the desktop app.'}
+            </div>
+          }
+        >
+          <div class="text-caption text-fg-muted mb-2">
+            Save web pages to Jotly with the Jotly Web Clipper browser extension. Open the extension's Settings page, enter this port and pairing code, and click Pair. You only need to do this once.
+          </div>
+          <div class="flex items-center gap-2 text-sm mb-1">
+            <span style={{ width: '110px' }}>Port</span>
+            <code>{clipper()?.port}</code>
+            <button class="btn btn-sm btn-ghost" onClick={() => copyText(String(clipper()?.port ?? ''), 'Port')}>Copy</button>
+          </div>
+          <div class="flex items-center gap-2 text-sm mb-2">
+            <span style={{ width: '110px' }}>Pairing code</span>
+            <code>{clipper()?.pairing_code}</code>
+            <button class="btn btn-sm btn-ghost" onClick={() => copyText(clipper()?.pairing_code ?? '', 'Pairing code')}>Copy</button>
+          </div>
+          <div class="text-caption text-fg-muted">
+            Both stay the same when Jotly restarts. Jotly only accepts clips from browser extensions on this computer; nothing is reachable from the network.
           </div>
         </Show>
       </section>

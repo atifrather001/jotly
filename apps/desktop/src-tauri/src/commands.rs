@@ -2184,7 +2184,7 @@ pub fn clipper_info(state: State<'_, AppState>) -> ClipperInfoDto {
         Some((port, token)) => ClipperInfoDto {
             running: true,
             port: Some(port),
-            pairing_code: Some(token[..8.min(token.len())].to_string()),
+            pairing_code: Some(crate::clipper::pairing_code(&token)),
         },
         None => ClipperInfoDto { running: false, port: None, pairing_code: None },
     }
