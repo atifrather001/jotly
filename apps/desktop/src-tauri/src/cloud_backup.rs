@@ -84,7 +84,10 @@ pub fn device_name() -> String {
         }
     }
     #[cfg(target_os = "macos")]
-    if let Ok(o) = std::process::Command::new("scutil").args(["--get", "ComputerName"]).output() {
+    if let Ok(o) = std::process::Command::new("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+    {
         let n = String::from_utf8_lossy(&o.stdout).trim().to_string();
         if !n.is_empty() {
             return n;
@@ -116,8 +119,15 @@ fn foreign_newer(data_dir: &Path, cfg: &CloudBackupConfig) -> Option<DeviceStamp
             if !lib.exists() || cfg.last_run.is_some() || cfg.remote_seen.is_some() {
                 return None;
             }
-            let at: chrono::DateTime<chrono::Utc> = std::fs::metadata(&lib).and_then(|m| m.modified()).ok()?.into();
-            DeviceStamp { device_id: String::new(), device_name: "Another computer".into(), at: at.to_rfc3339() }
+            let at: chrono::DateTime<chrono::Utc> = std::fs::metadata(&lib)
+                .and_then(|m| m.modified())
+                .ok()?
+                .into();
+            DeviceStamp {
+                device_id: String::new(),
+                device_name: "Another computer".into(),
+                at: at.to_rfc3339(),
+            }
         }
     };
     if st.device_id == device_id(data_dir) || cfg.remote_seen.as_deref() == Some(st.at.as_str()) {
@@ -128,7 +138,10 @@ fn foreign_newer(data_dir: &Path, cfg: &CloudBackupConfig) -> Option<DeviceStamp
 
 pub fn status(data_dir: &Path) -> CloudStatus {
     let cfg = load_config(data_dir);
-    CloudStatus { newer_from: foreign_newer(data_dir, &cfg), this_device: device_name() }
+    CloudStatus {
+        newer_from: foreign_newer(data_dir, &cfg),
+        this_device: device_name(),
+    }
 }
 
 fn default_interval() -> u64 {
@@ -140,7 +153,15 @@ fn default_true() -> bool {
 
 impl Default for CloudBackupConfig {
     fn default() -> Self {
-        Self { folder: None, interval_minutes: default_interval(), include_markdown: true, last_run: None, last_error: None, last_fingerprint: None, remote_seen: None }
+        Self {
+            folder: None,
+            interval_minutes: default_interval(),
+            include_markdown: true,
+            last_run: None,
+            last_error: None,
+            last_fingerprint: None,
+            remote_seen: None,
+        }
     }
 }
 
@@ -183,7 +204,10 @@ pub fn save_config(data_dir: &Path, cfg: &CloudBackupConfig) -> Result<(), Strin
 /// Button label for a detected folder. OneDrive work/school folders are named
 /// "OneDrive - <Organization>", so show the organization to tell accounts apart.
 fn folder_label(kind: &str, p: &Path) -> String {
-    let leaf = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let leaf = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     if kind.starts_with("OneDrive") {
         if let Some(org) = leaf.strip_prefix("OneDrive - ") {
             return format!("OneDrive ({org})");
@@ -198,7 +222,14 @@ fn folder_label(kind: &str, p: &Path) -> String {
     }
     // macOS: ~/Library/CloudStorage/GoogleDrive-<account>/My Drive
     if kind == "Google Drive" {
-        let acct = if leaf == "My Drive" { p.parent().and_then(|q| q.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { leaf.clone() };
+        let acct = if leaf == "My Drive" {
+            p.parent()
+                .and_then(|q| q.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        } else {
+            leaf.clone()
+        };
         if let Some(a) = acct.strip_prefix("GoogleDrive-") {
             return format!("Google Drive ({a})");
         }
@@ -213,10 +244,15 @@ pub fn detect_folders() -> Vec<CloudFolder> {
         // Windows paths are case-insensitive and env vars may add a trailing slash.
         let key = |s: &str| s.trim_end_matches(['\\', '/']).to_lowercase();
         if p.is_dir() && !out.iter().any(|f: &CloudFolder| key(&f.path) == key(&path)) {
-            out.push(CloudFolder { name: folder_label(name, &p), path });
+            out.push(CloudFolder {
+                name: folder_label(name, &p),
+                path,
+            });
         }
     };
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
     if let Some(od) = std::env::var_os("OneDrive") {
         push("OneDrive", PathBuf::from(od));
     }
@@ -233,7 +269,10 @@ pub fn detect_folders() -> Vec<CloudFolder> {
         push("Google Drive", h.join("Google Drive"));
         push("Google Drive", h.join("My Drive"));
         // macOS
-        push("iCloud Drive", h.join("Library/Mobile Documents/com~apple~CloudDocs"));
+        push(
+            "iCloud Drive",
+            h.join("Library/Mobile Documents/com~apple~CloudDocs"),
+        );
         if let Ok(rd) = std::fs::read_dir(h.join("Library/CloudStorage")) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
@@ -270,7 +309,10 @@ pub fn detect_folders() -> Vec<CloudFolder> {
     // Google Drive for desktop on Windows mounts a drive letter (often G:).
     #[cfg(windows)]
     for letter in ['G', 'H', 'I', 'J'] {
-        push("Google Drive", PathBuf::from(format!("{letter}:\\My Drive")));
+        push(
+            "Google Drive",
+            PathBuf::from(format!("{letter}:\\My Drive")),
+        );
     }
     out
 }
@@ -278,11 +320,21 @@ pub fn detect_folders() -> Vec<CloudFolder> {
 fn safe_name(s: &str) -> String {
     let cleaned: String = s
         .chars()
-        .map(|c| if c.is_alphanumeric() || " -_.,()&'".contains(c) { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || " -_.,()&'".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let t = cleaned.trim().trim_matches('.').trim().to_string();
     let t: String = t.chars().take(80).collect();
-    if t.is_empty() { "Untitled".into() } else { t }
+    if t.is_empty() {
+        "Untitled".into()
+    } else {
+        t
+    }
 }
 
 /// Fingerprint of the library contents, used to skip unchanged backups.
@@ -303,7 +355,11 @@ fn fingerprint(db: &Path) -> Option<String> {
 pub fn run(data_dir: &Path, force: bool) -> Result<CloudBackupResult, String> {
     let _guard = RUN_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut cfg = load_config(data_dir);
-    let folder = cfg.folder.clone().filter(|f| !f.trim().is_empty()).ok_or("Choose a backup folder first")?;
+    let folder = cfg
+        .folder
+        .clone()
+        .filter(|f| !f.trim().is_empty())
+        .ok_or("Choose a backup folder first")?;
     if !force {
         if let Some(st) = foreign_newer(data_dir, &cfg) {
             let msg = format!("{OTHER_DEVICE_ERR}{}|{}", st.device_name, st.at);
@@ -323,7 +379,11 @@ pub fn run(data_dir: &Path, force: bool) -> Result<CloudBackupResult, String> {
             cfg.last_error = None;
             cfg.last_fingerprint = fp;
             cfg.remote_seen = None;
-            let stamp = DeviceStamp { device_id: device_id(data_dir), device_name: device_name(), at: r.at.clone() };
+            let stamp = DeviceStamp {
+                device_id: device_id(data_dir),
+                device_name: device_name(),
+                at: r.at.clone(),
+            };
             if let Ok(j) = serde_json::to_string_pretty(&stamp) {
                 let _ = std::fs::write(Path::new(&folder).join(BACKUP_DIR).join("device.json"), j);
             }
@@ -334,7 +394,11 @@ pub fn run(data_dir: &Path, force: bool) -> Result<CloudBackupResult, String> {
     result
 }
 
-fn run_inner(data_dir: &Path, folder: &Path, include_markdown: bool) -> Result<CloudBackupResult, String> {
+fn run_inner(
+    data_dir: &Path,
+    folder: &Path,
+    include_markdown: bool,
+) -> Result<CloudBackupResult, String> {
     use jotly_store::{NoteRepo, NotebookRepo};
     if !folder.is_dir() {
         return Err(format!("Backup folder not found: {}", folder.display()));
@@ -349,11 +413,16 @@ fn run_inner(data_dir: &Path, folder: &Path, include_markdown: bool) -> Result<C
     let tmp = root.join("jotly-library.db.tmp");
     let _ = std::fs::remove_file(&tmp);
     let tmp_sql = tmp.to_string_lossy().replace('\'', "''");
-    conn.execute_batch(&format!("VACUUM INTO '{tmp_sql}'")).map_err(|e| format!("snapshot failed: {e}"))?;
+    conn.execute_batch(&format!("VACUUM INTO '{tmp_sql}'"))
+        .map_err(|e| format!("snapshot failed: {e}"))?;
     let main = root.join("jotly-library.db");
-    std::fs::rename(&tmp, &main).or_else(|_| {
-        std::fs::copy(&tmp, &main).map(|_| ()).and_then(|_| std::fs::remove_file(&tmp))
-    }).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &main)
+        .or_else(|_| {
+            std::fs::copy(&tmp, &main)
+                .map(|_| ())
+                .and_then(|_| std::fs::remove_file(&tmp))
+        })
+        .map_err(|e| e.to_string())?;
     let stamp = chrono::Local::now();
     let dated = history.join(format!("jotly-{}.db", stamp.format("%Y-%m-%d-%H%M%S")));
     let _ = std::fs::copy(&main, &dated);
@@ -381,11 +450,21 @@ fn run_inner(data_dir: &Path, folder: &Path, include_markdown: bool) -> Result<C
             .collect();
         let tag_names = note_tag_names(&conn);
         let mut written: HashSet<PathBuf> = HashSet::new();
-        for n in notes.iter().filter(|n| !n.encrypted && n.deleted_at.is_none()) {
-            let nb = n.notebook_id.and_then(|id| nb_names.get(&id).cloned()).unwrap_or_else(|| "No notebook".into());
+        for n in notes
+            .iter()
+            .filter(|n| !n.encrypted && n.deleted_at.is_none())
+        {
+            let nb = n
+                .notebook_id
+                .and_then(|id| nb_names.get(&id).cloned())
+                .unwrap_or_else(|| "No notebook".into());
             let dir = md_root.join(safe_name(&nb));
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let base = safe_name(if n.title.trim().is_empty() { "Untitled" } else { &n.title });
+            let base = safe_name(if n.title.trim().is_empty() {
+                "Untitled"
+            } else {
+                &n.title
+            });
             let mut path = dir.join(format!("{base}.md"));
             let mut k = 2;
             while written.contains(&path) {
@@ -396,7 +475,10 @@ fn run_inner(data_dir: &Path, folder: &Path, include_markdown: bool) -> Result<C
                 Some(html) => jotly_export::html_to_markdown(&html),
                 None => n.body_text.clone(),
             };
-            let tags = tag_names.get(&n.id.to_string()).cloned().unwrap_or_default();
+            let tags = tag_names
+                .get(&n.id.to_string())
+                .cloned()
+                .unwrap_or_default();
             let mut front = format!(
                 "---\ntitle: \"{}\"\ncreated: {}\nupdated: {}\n",
                 n.title.replace('"', "'"),
@@ -404,7 +486,13 @@ fn run_inner(data_dir: &Path, folder: &Path, include_markdown: bool) -> Result<C
                 n.updated.to_rfc3339()
             );
             if !tags.is_empty() {
-                front.push_str(&format!("tags: [{}]\n", tags.iter().map(|t| format!("\"{}\"", t.replace('"', "'"))).collect::<Vec<_>>().join(", ")));
+                front.push_str(&format!(
+                    "tags: [{}]\n",
+                    tags.iter()
+                        .map(|t| format!("\"{}\"", t.replace('"', "'")))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
             }
             front.push_str("---\n\n");
             let content = format!("{front}# {}\n\n{}\n", n.title, body.trim());
@@ -440,7 +528,9 @@ fn note_tag_names(conn: &rusqlite::Connection) -> HashMap<String, Vec<String>> {
 
 /// Delete Markdown files (and empty notebook folders) for notes that no longer exist.
 fn remove_stale(md_root: &Path, keep: &HashSet<PathBuf>) {
-    let Ok(dirs) = std::fs::read_dir(md_root) else { return };
+    let Ok(dirs) = std::fs::read_dir(md_root) else {
+        return;
+    };
     for d in dirs.flatten() {
         let p = d.path();
         if !p.is_dir() {
@@ -460,7 +550,12 @@ fn remove_stale(md_root: &Path, keep: &HashSet<PathBuf>) {
 
 fn prune_history(dir: &Path, keep: usize) {
     let mut files: Vec<_> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|e| e == "db").unwrap_or(false)).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().map(|e| e == "db").unwrap_or(false))
+                .collect()
+        })
         .unwrap_or_default();
     files.sort();
     while files.len() > keep {
@@ -471,13 +566,19 @@ fn prune_history(dir: &Path, keep: usize) {
 /// Snapshots available for restore in the configured folder (newest first).
 pub fn list_snapshots(data_dir: &Path) -> Vec<CloudSnapshot> {
     let cfg = load_config(data_dir);
-    let Some(folder) = cfg.folder else { return vec![] };
+    let Some(folder) = cfg.folder else {
+        return vec![];
+    };
     let root = Path::new(&folder).join(BACKUP_DIR);
     // Every run writes the latest copy plus a dated copy in history/, so list
     // the history (newest first) and fall back to the latest copy alone.
     let mut paths: Vec<PathBuf> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(root.join("history")) {
-        paths = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|e| e == "db").unwrap_or(false)).collect();
+        paths = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().map(|e| e == "db").unwrap_or(false))
+            .collect();
         paths.sort();
         paths.reverse();
     }
@@ -489,7 +590,11 @@ pub fn list_snapshots(data_dir: &Path) -> Vec<CloudSnapshot> {
         .filter_map(|p| {
             let m = std::fs::metadata(&p).ok()?;
             let modified: chrono::DateTime<chrono::Local> = m.modified().ok()?.into();
-            Some(CloudSnapshot { path: p.display().to_string(), modified: modified.to_rfc3339(), size: m.len() })
+            Some(CloudSnapshot {
+                path: p.display().to_string(),
+                modified: modified.to_rfc3339(),
+                size: m.len(),
+            })
         })
         .collect()
 }
@@ -504,17 +609,26 @@ pub fn restore(data_dir: &Path, snapshot: &Path) -> Result<(), String> {
     let mut cfg = load_config(data_dir);
     // Validate the snapshot is a Jotly database.
     {
-        let c = rusqlite::Connection::open_with_flags(snapshot, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
-        c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get::<_, i64>(0)).map_err(|_| "Not a Jotly library file".to_string())?;
+        let c = rusqlite::Connection::open_with_flags(
+            snapshot,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|e| e.to_string())?;
+        c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get::<_, i64>(0))
+            .map_err(|_| "Not a Jotly library file".to_string())?;
     }
     let db = data_dir.join("jotly.db");
     let safety = data_dir.join("backups");
     std::fs::create_dir_all(&safety).map_err(|e| e.to_string())?;
     if db.exists() {
         let conn = jotly_store::open(&db).map_err(|e| e.to_string())?;
-        let dest = safety.join(format!("pre-restore-{}.db", chrono::Local::now().format("%Y-%m-%d-%H%M%S")));
+        let dest = safety.join(format!(
+            "pre-restore-{}.db",
+            chrono::Local::now().format("%Y-%m-%d-%H%M%S")
+        ));
         let d = dest.to_string_lossy().replace('\'', "''");
-        conn.execute_batch(&format!("VACUUM INTO '{d}'")).map_err(|e| format!("could not save current library: {e}"))?;
+        conn.execute_batch(&format!("VACUUM INTO '{d}'"))
+            .map_err(|e| format!("could not save current library: {e}"))?;
         // Checkpoint so no WAL content is left that would be replayed onto the restored file.
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
@@ -523,9 +637,21 @@ pub fn restore(data_dir: &Path, snapshot: &Path) -> Result<(), String> {
     for ext in ["jotly.db-wal", "jotly.db-shm"] {
         let _ = std::fs::remove_file(data_dir.join(ext));
     }
-    std::fs::rename(&tmp, &db).or_else(|_| std::fs::copy(&tmp, &db).map(|_| ()).and_then(|_| std::fs::remove_file(&tmp))).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &db)
+        .or_else(|_| {
+            std::fs::copy(&tmp, &db)
+                .map(|_| ())
+                .and_then(|_| std::fs::remove_file(&tmp))
+        })
+        .map_err(|e| e.to_string())?;
     // Bring the passphrase files along if the backup has them and we have none.
-    if let Some(root) = snapshot.parent().map(|p| if p.ends_with("history") { p.parent().unwrap_or(p) } else { p }) {
+    if let Some(root) = snapshot.parent().map(|p| {
+        if p.ends_with("history") {
+            p.parent().unwrap_or(p)
+        } else {
+            p
+        }
+    }) {
         for f in ["library.salt", "library.verify"] {
             let src = root.join(f);
             if src.exists() && !data_dir.join(f).exists() {
@@ -549,24 +675,50 @@ pub fn restore(data_dir: &Path, snapshot: &Path) -> Result<(), String> {
 /// holds a library, e.g. a fresh install pointed at an existing backup before
 /// the user pressed Restore. Scheduled runs skip then; "Back up now" still works.
 fn would_clobber_with_empty(data_dir: &Path, cfg: &CloudBackupConfig) -> bool {
-    let Some(folder) = cfg.folder.as_deref() else { return false };
-    if !Path::new(folder).join(BACKUP_DIR).join("jotly-library.db").exists() {
+    let Some(folder) = cfg.folder.as_deref() else {
+        return false;
+    };
+    if !Path::new(folder)
+        .join(BACKUP_DIR)
+        .join("jotly-library.db")
+        .exists()
+    {
         return false;
     }
-    let Ok(c) = rusqlite::Connection::open_with_flags(data_dir.join("jotly.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return false };
-    c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get::<_, i64>(0)).map(|n| n == 0).unwrap_or(false)
+    let Ok(c) = rusqlite::Connection::open_with_flags(
+        data_dir.join("jotly.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ) else {
+        return false;
+    };
+    c.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get::<_, i64>(0))
+        .map(|n| n == 0)
+        .unwrap_or(false)
 }
 
 /// True when an automatic backup should run now.
 fn due(cfg: &CloudBackupConfig, fp: &Option<String>) -> bool {
-    if cfg.folder.as_deref().map(|f| f.trim().is_empty()).unwrap_or(true) || cfg.interval_minutes == 0 {
+    if cfg
+        .folder
+        .as_deref()
+        .map(|f| f.trim().is_empty())
+        .unwrap_or(true)
+        || cfg.interval_minutes == 0
+    {
         return false;
     }
     if fp.is_none() || *fp == cfg.last_fingerprint {
         return false; // nothing changed since the last backup
     }
-    match cfg.last_run.as_deref().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()) {
-        Some(t) => (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() >= (cfg.interval_minutes * 60) as i64,
+    match cfg
+        .last_run
+        .as_deref()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+    {
+        Some(t) => {
+            (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds()
+                >= (cfg.interval_minutes * 60) as i64
+        }
         None => true,
     }
 }
@@ -575,7 +727,13 @@ fn due(cfg: &CloudBackupConfig, fp: &Option<String>) -> bool {
 /// quits, so long intervals never lose a session's notes).
 pub fn backup_if_changed(data_dir: &Path) {
     let cfg = load_config(data_dir);
-    if cfg.folder.as_deref().map(|f| f.trim().is_empty()).unwrap_or(true) || cfg.interval_minutes == 0 {
+    if cfg
+        .folder
+        .as_deref()
+        .map(|f| f.trim().is_empty())
+        .unwrap_or(true)
+        || cfg.interval_minutes == 0
+    {
         return;
     }
     let fp = fingerprint(&data_dir.join("jotly.db"));
@@ -600,11 +758,15 @@ pub fn spawn(data_dir: PathBuf) {
                 let cfg = load_config(&data_dir);
                 let fp = fingerprint(&data_dir.join("jotly.db"));
                 // After a refused run (another computer), retry at most every 10 minutes.
-                let cooled = last_attempt.map(|t| t.elapsed() >= Duration::from_secs(600)).unwrap_or(true);
+                let cooled = last_attempt
+                    .map(|t| t.elapsed() >= Duration::from_secs(600))
+                    .unwrap_or(true);
                 if cooled && due(&cfg, &fp) && !would_clobber_with_empty(&data_dir, &cfg) {
                     last_attempt = Some(Instant::now());
                     match run(&data_dir, false) {
-                        Ok(r) => tracing::info!("cloud backup written to {} ({} notes)", r.path, r.notes),
+                        Ok(r) => {
+                            tracing::info!("cloud backup written to {} ({} notes)", r.path, r.notes)
+                        }
                         Err(e) => tracing::warn!("cloud backup failed: {e}"),
                     }
                 }
@@ -619,12 +781,42 @@ mod tests {
     #[test]
     fn onedrive_labels_show_account() {
         use std::path::Path;
-        assert_eq!(super::folder_label("OneDrive", Path::new("C:/Users/a/OneDrive - NexaSecure Cloud & AI")), "OneDrive (NexaSecure Cloud & AI)");
-        assert_eq!(super::folder_label("OneDrive (work)", Path::new("C:/Users/a/OneDrive")), "OneDrive (personal)");
-        assert_eq!(super::folder_label("Dropbox", Path::new("C:/Users/a/Dropbox")), "Dropbox");
-        assert_eq!(super::folder_label("OneDrive", Path::new("/Users/a/Library/CloudStorage/OneDrive-NexaSecure")), "OneDrive (NexaSecure)");
-        assert_eq!(super::folder_label("OneDrive", Path::new("/Users/a/Library/CloudStorage/OneDrive-Personal")), "OneDrive (personal)");
-        assert_eq!(super::folder_label("Google Drive", Path::new("/Users/a/Library/CloudStorage/GoogleDrive-a@b.com/My Drive")), "Google Drive (a@b.com)");
+        assert_eq!(
+            super::folder_label(
+                "OneDrive",
+                Path::new("C:/Users/a/OneDrive - NexaSecure Cloud & AI")
+            ),
+            "OneDrive (NexaSecure Cloud & AI)"
+        );
+        assert_eq!(
+            super::folder_label("OneDrive (work)", Path::new("C:/Users/a/OneDrive")),
+            "OneDrive (personal)"
+        );
+        assert_eq!(
+            super::folder_label("Dropbox", Path::new("C:/Users/a/Dropbox")),
+            "Dropbox"
+        );
+        assert_eq!(
+            super::folder_label(
+                "OneDrive",
+                Path::new("/Users/a/Library/CloudStorage/OneDrive-NexaSecure")
+            ),
+            "OneDrive (NexaSecure)"
+        );
+        assert_eq!(
+            super::folder_label(
+                "OneDrive",
+                Path::new("/Users/a/Library/CloudStorage/OneDrive-Personal")
+            ),
+            "OneDrive (personal)"
+        );
+        assert_eq!(
+            super::folder_label(
+                "Google Drive",
+                Path::new("/Users/a/Library/CloudStorage/GoogleDrive-a@b.com/My Drive")
+            ),
+            "Google Drive (a@b.com)"
+        );
     }
 
     use super::*;
@@ -656,12 +848,17 @@ mod tests {
             };
             jotly_store::NoteRepo::new(&conn).insert(&note).unwrap();
         }
-        let cfg = CloudBackupConfig { folder: Some(cloud.display().to_string()), ..Default::default() };
+        let cfg = CloudBackupConfig {
+            folder: Some(cloud.display().to_string()),
+            ..Default::default()
+        };
         save_config(&data, &cfg).unwrap();
         let r = run(&data, false).unwrap();
         assert_eq!(r.notes, 1);
         assert_eq!(r.markdown_files, 1);
-        let md = std::fs::read_to_string(cloud.join("Jotly Backup/Markdown/No notebook/Groceries.md")).unwrap();
+        let md =
+            std::fs::read_to_string(cloud.join("Jotly Backup/Markdown/No notebook/Groceries.md"))
+                .unwrap();
         assert!(md.contains("# Groceries"));
         assert!(md.contains("**eggs**"));
         assert!(load_config(&data).last_run.is_some());
@@ -675,7 +872,9 @@ mod tests {
         }
         restore(&data, Path::new(&snaps[0].path)).unwrap();
         let conn = jotly_store::open(&db).unwrap();
-        let n: i64 = conn.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0)).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(n, 1);
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -688,15 +887,27 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         for (dir, title) in [(&a, "From A"), (&b, "From B")] {
-            let conn = jotly_store::open(&dir.join("jotly.db")).unwrap();
+            let conn = jotly_store::open(dir.join("jotly.db")).unwrap();
             let now = chrono::Utc::now();
             let note = jotly_core::Note {
-                id: uuid::Uuid::now_v7(), notebook_id: None, title: title.into(),
-                body_ydoc: b"<p>x</p>".to_vec(), body_text: "x".into(), created: now, updated: now,
-                pinned: false, encrypted: false, source_url: None, location: None, deleted_at: None,
+                id: uuid::Uuid::now_v7(),
+                notebook_id: None,
+                title: title.into(),
+                body_ydoc: b"<p>x</p>".to_vec(),
+                body_text: "x".into(),
+                created: now,
+                updated: now,
+                pinned: false,
+                encrypted: false,
+                source_url: None,
+                location: None,
+                deleted_at: None,
             };
             jotly_store::NoteRepo::new(&conn).insert(&note).unwrap();
-            let cfg = CloudBackupConfig { folder: Some(cloud.display().to_string()), ..Default::default() };
+            let cfg = CloudBackupConfig {
+                folder: Some(cloud.display().to_string()),
+                ..Default::default()
+            };
             save_config(dir, &cfg).unwrap();
         }
         run(&a, false).unwrap();

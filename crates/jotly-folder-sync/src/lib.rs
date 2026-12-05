@@ -1368,7 +1368,7 @@ impl Engine {
                     s.created,
                     s.doc,
                     serde_json::to_string(&s.fields).map_err(err)?,
-                    s.db.as_ref().map(|d| serde_json::to_string(d)).transpose().map_err(err)?,
+                    s.db.as_ref().map(serde_json::to_string).transpose().map_err(err)?,
                     s.detached as i64,
                     s.dirty as i64,
                     s.written,

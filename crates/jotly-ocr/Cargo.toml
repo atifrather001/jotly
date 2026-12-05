@@ -10,7 +10,7 @@ serde = { version = "1", features = ["derive"] }
 tracing = { version = "0.1", default-features = false }
 uuid = { version = "1.10", default-features = false, features = ["v7", "serde", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
-pdf-extract = "0.10"
+pdf-extract = "0.12"
 
 [dev-dependencies]
 tempfile = "3.9"

@@ -28,7 +28,9 @@ pub struct NoteDoc {
 
 impl std::fmt::Debug for NoteDoc {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NoteDoc").field("len", &self.text_len()).finish()
+        f.debug_struct("NoteDoc")
+            .field("len", &self.text_len())
+            .finish()
     }
 }
 
@@ -110,7 +112,8 @@ impl NoteDoc {
     pub fn apply_update(&mut self, bytes: &[u8]) -> Result<(), CrdtError> {
         let update = Update::decode_v1(bytes).map_err(|e| CrdtError::Decode(e.to_string()))?;
         let mut txn = self.doc.transact_mut();
-        txn.apply_update(update).map_err(|e| CrdtError::Apply(e.to_string()))?;
+        txn.apply_update(update)
+            .map_err(|e| CrdtError::Apply(e.to_string()))?;
         Ok(())
     }
 
@@ -212,11 +215,29 @@ mod tests {
     #[test]
     fn metadata_lww() {
         let mut set = MetadataSet::default();
-        set.apply(MetadataRecord { field: "title".into(), value: serde_json::json!("old"), hlc_physical: 1, hlc_logical: 0, hlc_node: 1 });
-        set.apply(MetadataRecord { field: "title".into(), value: serde_json::json!("new"), hlc_physical: 2, hlc_logical: 0, hlc_node: 2 });
+        set.apply(MetadataRecord {
+            field: "title".into(),
+            value: serde_json::json!("old"),
+            hlc_physical: 1,
+            hlc_logical: 0,
+            hlc_node: 1,
+        });
+        set.apply(MetadataRecord {
+            field: "title".into(),
+            value: serde_json::json!("new"),
+            hlc_physical: 2,
+            hlc_logical: 0,
+            hlc_node: 2,
+        });
         assert_eq!(set.get("title").unwrap(), &serde_json::json!("new"));
         // Older write does not win.
-        set.apply(MetadataRecord { field: "title".into(), value: serde_json::json!("older"), hlc_physical: 1, hlc_logical: 5, hlc_node: 3 });
+        set.apply(MetadataRecord {
+            field: "title".into(),
+            value: serde_json::json!("older"),
+            hlc_physical: 1,
+            hlc_logical: 5,
+            hlc_node: 3,
+        });
         assert_eq!(set.get("title").unwrap(), &serde_json::json!("new"));
     }
 }

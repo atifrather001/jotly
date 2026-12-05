@@ -19,6 +19,7 @@ function inline(s: string): string {
     .replace(/(^|[^\w])_(?!\s)(.+?)_(?=[^\w]|$)/g, '$1<em>$2</em>')
     .replace(/~~(.+?)~~/g, '<s>$1</s>')
     .replace(/==(.+?)==/g, '<mark>$1</mark>');
+  // eslint-disable-next-line no-control-regex -- NUL bytes are our own placeholder markers for inline code
   return t.replace(/\u0000(\d+)\u0000/g, (_m, i) => `<code>${escapeHtml(codes[Number(i)])}</code>`);
 }
 

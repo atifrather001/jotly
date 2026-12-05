@@ -47,7 +47,12 @@ fn main() {
             // Loopback web-clipper channel (127.0.0.1). The port and token are
             // kept between launches so a paired extension keeps working.
             let mut clip_cfg = clipper::load_config(&data_dir);
-            match clipper::start(db_path.clone(), data_dir.join("blobs-root"), clip_cfg.token.clone(), clip_cfg.port) {
+            match clipper::start(
+                db_path.clone(),
+                data_dir.join("blobs-root"),
+                clip_cfg.token.clone(),
+                clip_cfg.port,
+            ) {
                 Ok(srv) => {
                     clip_cfg.port = srv.addr.port();
                     if let Err(e) = clipper::save_config(&data_dir, &clip_cfg) {
@@ -83,7 +88,6 @@ fn main() {
 
             let _tray = TrayIconBuilder::with_id("jotly-tray")
                 .icon(app.default_window_icon().unwrap().clone())
-                .icon_as_template(false)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {

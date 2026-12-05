@@ -17,6 +17,7 @@ use jotly_sync::NoteDoc;
 
 struct Harness {
     app: Router,
+    #[allow(dead_code)]
     store: Arc<MemoryStore>,
     note_id: Uuid,
 }
@@ -30,7 +31,11 @@ async fn harness() -> Harness {
         .push_body_update(note_id, Uuid::now_v7(), &doc.encode_full_update().unwrap())
         .unwrap();
     let app = router(AppState::with_store(store.clone()));
-    Harness { app, store, note_id }
+    Harness {
+        app,
+        store,
+        note_id,
+    }
 }
 
 async fn call(app: &Router, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -79,7 +84,11 @@ async fn revoking_a_link_blocks_access_immediately() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     let (status, _) = call(&h.app, Method::GET, &format!("/shares/{token}"), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "revoked link must be blocked immediately");
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "revoked link must be blocked immediately"
+    );
 }
 
 #[tokio::test]
@@ -118,10 +127,22 @@ async fn password_protected_link_requires_correct_password() {
     let (status, _) = call(&h.app, Method::GET, &format!("/shares/{token}"), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    let (status, _) = call(&h.app, Method::GET, &format!("/shares/{token}?password=wrong"), None).await;
+    let (status, _) = call(
+        &h.app,
+        Method::GET,
+        &format!("/shares/{token}?password=wrong"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-    let (status, body) = call(&h.app, Method::GET, &format!("/shares/{token}?password=s3cret"), None).await;
+    let (status, body) = call(
+        &h.app,
+        Method::GET,
+        &format!("/shares/{token}?password=s3cret"),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["text"], "Shared note body");
 }
@@ -179,7 +200,13 @@ async fn comments_can_be_added_listed_and_resolved() {
     let comment_id = c["id"].as_str().unwrap().to_string();
     assert_eq!(c["resolved"], false);
 
-    let (status, list) = call(&h.app, Method::GET, &format!("/notes/{}/comments", h.note_id), None).await;
+    let (status, list) = call(
+        &h.app,
+        Method::GET,
+        &format!("/notes/{}/comments", h.note_id),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list.as_array().unwrap().len(), 1);
 
@@ -191,7 +218,13 @@ async fn comments_can_be_added_listed_and_resolved() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, list) = call(&h.app, Method::GET, &format!("/notes/{}/comments", h.note_id), None).await;
+    let (_, list) = call(
+        &h.app,
+        Method::GET,
+        &format!("/notes/{}/comments", h.note_id),
+        None,
+    )
+    .await;
     assert_eq!(list[0]["resolved"], true);
 }
 
@@ -209,7 +242,13 @@ async fn presence_is_shared_per_note() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    let (status, list) = call(&h.app, Method::GET, &format!("/collab/{}/awareness", h.note_id), None).await;
+    let (status, list) = call(
+        &h.app,
+        Method::GET,
+        &format!("/collab/{}/awareness", h.note_id),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let items = list.as_array().unwrap();
     assert_eq!(items.len(), 1);
@@ -217,6 +256,12 @@ async fn presence_is_shared_per_note() {
     assert_eq!(items[0]["cursor"], 12);
 
     // Presence is scoped per note.
-    let (_, other) = call(&h.app, Method::GET, &format!("/collab/{other_note}/awareness"), None).await;
+    let (_, other) = call(
+        &h.app,
+        Method::GET,
+        &format!("/collab/{other_note}/awareness"),
+        None,
+    )
+    .await;
     assert_eq!(other.as_array().unwrap().len(), 0);
 }

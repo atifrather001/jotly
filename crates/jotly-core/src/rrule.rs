@@ -65,13 +65,18 @@ pub fn parse(s: &str) -> Result<RRule, RRuleError> {
                 });
             }
             "INTERVAL" => {
-                interval = v.parse::<u32>().map_err(|_| RRuleError::Invalid(format!("INTERVAL={}", v)))?;
+                interval = v
+                    .parse::<u32>()
+                    .map_err(|_| RRuleError::Invalid(format!("INTERVAL={}", v)))?;
                 if interval == 0 {
                     interval = 1;
                 }
             }
             "COUNT" => {
-                count = Some(v.parse::<u32>().map_err(|_| RRuleError::Invalid(format!("COUNT={}", v)))?);
+                count = Some(
+                    v.parse::<u32>()
+                        .map_err(|_| RRuleError::Invalid(format!("COUNT={}", v)))?,
+                );
             }
             "UNTIL" => {
                 // Accept YYYYMMDD or RFC3339.
@@ -89,7 +94,13 @@ pub fn parse(s: &str) -> Result<RRule, RRuleError> {
     }
 
     let freq = freq.ok_or_else(|| RRuleError::Invalid("missing FREQ".into()))?;
-    Ok(RRule { freq, interval, count, until, by_day })
+    Ok(RRule {
+        freq,
+        interval,
+        count,
+        until,
+        by_day,
+    })
 }
 
 fn parse_until(v: &str) -> Result<Option<DateTime<Utc>>, RRuleError> {
@@ -175,8 +186,7 @@ impl RRule {
         // clamp day to month length
         let max_day = days_in_month(year, month);
         let day = after.day().min(max_day);
-        let dt = chrono::NaiveDate::from_ymd_opt(year, month, day)?
-            .and_time(after.time());
+        let dt = chrono::NaiveDate::from_ymd_opt(year, month, day)?.and_time(after.time());
         let out = DateTime::from_naive_utc_and_offset(dt, Utc);
         if let Some(until) = self.until {
             if out > until {

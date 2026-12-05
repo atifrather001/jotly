@@ -19,7 +19,9 @@ fn initial_sync_10k_notes_resumes_after_network_cut() {
         let id = Uuid::now_v7();
         let mut doc = NoteDoc::new();
         doc.append(&format!("note body {i}"));
-        store.push_body_update(id, Uuid::now_v7(), &doc.encode_full_update().unwrap()).unwrap();
+        store
+            .push_body_update(id, Uuid::now_v7(), &doc.encode_full_update().unwrap())
+            .unwrap();
         note_ids.push(id);
     }
 
@@ -43,12 +45,19 @@ fn initial_sync_10k_notes_resumes_after_network_cut() {
         let update = store.pull_body_update(id, &[]).unwrap();
         let mut doc = NoteDoc::new();
         doc.apply_update(&update).unwrap();
-        assert_eq!(doc.text(), format!("note body {i}"), "note {i} content mismatch");
+        assert_eq!(
+            doc.text(),
+            format!("note body {i}"),
+            "note {i} content mismatch"
+        );
         client_docs[i] = Some(doc);
     }
 
     // 4. Everything is present and correct.
-    assert_eq!(client_docs.iter().filter(|d| d.is_some()).count(), NOTE_COUNT);
+    assert_eq!(
+        client_docs.iter().filter(|d| d.is_some()).count(),
+        NOTE_COUNT
+    );
     let last = client_docs.last().unwrap().as_ref().unwrap();
     assert_eq!(last.text(), format!("note body {}", NOTE_COUNT - 1));
 }

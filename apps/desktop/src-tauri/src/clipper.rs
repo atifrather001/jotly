@@ -64,7 +64,10 @@ pub fn load_config(data_dir: &Path) -> ClipperConfig {
         .ok()
         .and_then(|b| serde_json::from_slice::<ClipperConfig>(&b).ok())
         .filter(|c| c.token.len() >= 16 && c.token.chars().all(|ch| ch.is_ascii_hexdigit()))
-        .unwrap_or_else(|| ClipperConfig { port: DEFAULT_PORT, token: new_token() })
+        .unwrap_or_else(|| ClipperConfig {
+            port: DEFAULT_PORT,
+            token: new_token(),
+        })
 }
 
 /// Save the port and token for the next launch.
@@ -81,6 +84,7 @@ pub fn pairing_code(token: &str) -> String {
 /// A running clipper server handle.
 pub struct ClipperServer {
     pub addr: SocketAddr,
+    #[allow(dead_code)]
     pub token: String,
 }
 
@@ -110,6 +114,7 @@ pub struct ClipImage {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)] // full request shape from the web clipper; not every field is used yet
 pub struct ClipRequest {
     /// article | full | selection | bookmark | screenshot
     pub mode: String,
@@ -153,18 +158,29 @@ fn token_ok(headers: &HeaderMap, expected: &str) -> bool {
             if a.len() != b.len() {
                 return false;
             }
-            a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+            a.iter()
+                .zip(b.iter())
+                .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+                == 0
         }
         None => false,
     }
 }
 
 fn unauthorized(msg: &str) -> axum::response::Response {
-    (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": msg }))).into_response()
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({ "error": msg })),
+    )
+        .into_response()
 }
 
 fn forbidden(msg: &str) -> axum::response::Response {
-    (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg }))).into_response()
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({ "error": msg })),
+    )
+        .into_response()
 }
 
 /// Build the clipper router. Public for tests.
@@ -177,24 +193,55 @@ pub fn router(state: ClipState) -> Router {
 }
 
 async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse { ok: true, service: "jotly-clipper" })
+    Json(HealthResponse {
+        ok: true,
+        service: "jotly-clipper",
+    })
 }
 
-async fn pair(State(state): State<ClipState>, headers: HeaderMap, Json(req): Json<PairRequest>) -> impl IntoResponse {
+async fn pair(
+    State(state): State<ClipState>,
+    headers: HeaderMap,
+    Json(req): Json<PairRequest>,
+) -> impl IntoResponse {
     let origin = headers.get("origin").and_then(|v| v.to_str().ok());
     if !origin_allowed(origin) {
-        return (StatusCode::FORBIDDEN, Json(PairResponse { ok: false, token: None }));
+        return (
+            StatusCode::FORBIDDEN,
+            Json(PairResponse {
+                ok: false,
+                token: None,
+            }),
+        );
     }
     if state.pair_failures.load(Ordering::Relaxed) >= MAX_PAIR_FAILURES {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(PairResponse { ok: false, token: None }));
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(PairResponse {
+                ok: false,
+                token: None,
+            }),
+        );
     }
     // The pairing code is the token prefix, shown in Settings → Web clipper.
     let expected = pairing_code(&state.token);
     if expected.len() == 8 && req.code.trim().eq_ignore_ascii_case(&expected) {
-        (StatusCode::OK, Json(PairResponse { ok: true, token: Some((*state.token).clone()) }))
+        (
+            StatusCode::OK,
+            Json(PairResponse {
+                ok: true,
+                token: Some((*state.token).clone()),
+            }),
+        )
     } else {
         state.pair_failures.fetch_add(1, Ordering::Relaxed);
-        (StatusCode::UNAUTHORIZED, Json(PairResponse { ok: false, token: None }))
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(PairResponse {
+                ok: false,
+                token: None,
+            }),
+        )
     }
 }
 
@@ -213,16 +260,28 @@ async fn clip(
         return unauthorized("invalid or missing token");
     }
     if req.title.trim().is_empty() && req.text.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "empty clip" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "empty clip" })),
+        )
+            .into_response();
     }
 
     match persist_clip(&state, &req) {
         Ok((note_id, attachments)) => (
             StatusCode::OK,
-            Json(ClipResponse { ok: true, note_id: note_id.to_string(), attachments }),
+            Json(ClipResponse {
+                ok: true,
+                note_id: note_id.to_string(),
+                attachments,
+            }),
         )
             .into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
     }
 }
 
@@ -243,8 +302,15 @@ fn persist_clip(state: &ClipState, req: &ClipRequest) -> Result<(Uuid, usize), S
     let note_id = EntityId::now_v7();
     let note = Note {
         id: note_id,
-        notebook_id: req.notebook_id.as_deref().and_then(|s| Uuid::parse_str(s).ok()),
-        title: if req.title.trim().is_empty() { "Clipped page".to_string() } else { req.title.clone() },
+        notebook_id: req
+            .notebook_id
+            .as_deref()
+            .and_then(|s| Uuid::parse_str(s).ok()),
+        title: if req.title.trim().is_empty() {
+            "Clipped page".to_string()
+        } else {
+            req.title.clone()
+        },
         body_ydoc: body.as_bytes().to_vec(),
         body_text: body,
         created: now,
@@ -252,7 +318,10 @@ fn persist_clip(state: &ClipState, req: &ClipRequest) -> Result<(Uuid, usize), S
         pinned: false,
         encrypted: false,
         source_url: Some(req.url.clone()),
-        location: Some(format!("clipped:{}", req.clipped_at.clone().unwrap_or_else(|| now.to_rfc3339()))),
+        location: Some(format!(
+            "clipped:{}",
+            req.clipped_at.clone().unwrap_or_else(|| now.to_rfc3339())
+        )),
         deleted_at: None,
     };
     note_repo.insert(&note).map_err(|e| e.to_string())?;
@@ -275,7 +344,11 @@ fn persist_clip(state: &ClipState, req: &ClipRequest) -> Result<(Uuid, usize), S
             size: blob.size,
             filename: img.filename.clone(),
             ocr_text: None,
-            ocr_status: if img.mime.starts_with("image/") { OcrStatus::Pending } else { OcrStatus::Skipped },
+            ocr_status: if img.mime.starts_with("image/") {
+                OcrStatus::Pending
+            } else {
+                OcrStatus::Skipped
+            },
             created: now,
         };
         if att_repo.insert(&att).is_ok() {
@@ -297,7 +370,12 @@ pub fn bind_loopback(preferred: u16) -> Result<std::net::TcpListener, String> {
 }
 
 /// Start the loopback clipper server on the saved port (or a free one).
-pub fn start(db_path: PathBuf, blob_root: PathBuf, token: String, preferred_port: u16) -> Result<ClipperServer, String> {
+pub fn start(
+    db_path: PathBuf,
+    blob_root: PathBuf,
+    token: String,
+    preferred_port: u16,
+) -> Result<ClipperServer, String> {
     let state = ClipState {
         token: Arc::new(token.clone()),
         db_path,
@@ -308,13 +386,18 @@ pub fn start(db_path: PathBuf, blob_root: PathBuf, token: String, preferred_port
 
     // Bind synchronously so the caller learns the port immediately.
     let std_listener = bind_loopback(preferred_port)?;
-    std_listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    std_listener
+        .set_nonblocking(true)
+        .map_err(|e| e.to_string())?;
     let addr = std_listener.local_addr().map_err(|e| e.to_string())?;
 
     std::thread::Builder::new()
         .name("jotly-clipper".into())
         .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
                 Ok(rt) => rt,
                 Err(_) => return,
             };
@@ -348,14 +431,35 @@ mod tests {
         }
     }
 
-    async fn call(app: &Router, method: Method, uri: &str, origin: Option<&str>, token: Option<&str>, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
-        let mut b = Request::builder().method(method).uri(uri).header("content-type", "application/json");
-        if let Some(o) = origin { b = b.header("origin", o); }
-        if let Some(t) = token { b = b.header("x-jotly-token", t); }
-        let resp = app.clone().oneshot(b.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    async fn call(
+        app: &Router,
+        method: Method,
+        uri: &str,
+        origin: Option<&str>,
+        token: Option<&str>,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let mut b = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json");
+        if let Some(o) = origin {
+            b = b.header("origin", o);
+        }
+        if let Some(t) = token {
+            b = b.header("x-jotly-token", t);
+        }
+        let resp = app
+            .clone()
+            .oneshot(b.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
         let status = resp.status();
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
     }
 
     #[tokio::test]
@@ -364,10 +468,26 @@ mod tests {
         let app = router(test_state(dir.path()));
         let clip = serde_json::json!({ "mode": "article", "title": "T", "url": "https://e/x", "text": "body" });
 
-        let (status, _) = call(&app, Method::POST, "/clip", Some("chrome-extension://abc"), None, clip.clone()).await;
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/clip",
+            Some("chrome-extension://abc"),
+            None,
+            clip.clone(),
+        )
+        .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-        let (status, _) = call(&app, Method::POST, "/clip", Some("chrome-extension://abc"), Some("wrong"), clip.clone()).await;
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/clip",
+            Some("chrome-extension://abc"),
+            Some("wrong"),
+            clip.clone(),
+        )
+        .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
@@ -378,11 +498,27 @@ mod tests {
         let clip = serde_json::json!({ "mode": "article", "title": "T", "url": "https://e/x", "text": "body" });
 
         // No origin.
-        let (status, _) = call(&app, Method::POST, "/clip", None, Some("testtoken123456"), clip.clone()).await;
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/clip",
+            None,
+            Some("testtoken123456"),
+            clip.clone(),
+        )
+        .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
 
         // Web page origin, not an extension.
-        let (status, _) = call(&app, Method::POST, "/clip", Some("https://evil.example"), Some("testtoken123456"), clip.clone()).await;
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/clip",
+            Some("https://evil.example"),
+            Some("testtoken123456"),
+            clip.clone(),
+        )
+        .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
@@ -403,21 +539,38 @@ mod tests {
             }]
         });
 
-        let (status, body) = call(&app, Method::POST, "/clip", Some("chrome-extension://abc"), Some("testtoken123456"), clip).await;
+        let (status, body) = call(
+            &app,
+            Method::POST,
+            "/clip",
+            Some("chrome-extension://abc"),
+            Some("testtoken123456"),
+            clip,
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "clip failed: {body:?}");
         assert_eq!(body["ok"], true);
         assert_eq!(body["attachments"], 1);
 
         // The note exists with source_url and clipped date.
-        let conn = open(&dir.path().join("jotly.db")).unwrap();
+        let conn = open(dir.path().join("jotly.db")).unwrap();
         let notes = NoteRepo::new(&conn).list().unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].title, "Clipped article");
-        assert_eq!(notes[0].source_url.as_deref(), Some("https://example.com/post"));
-        assert!(notes[0].location.as_deref().unwrap().starts_with("clipped:"));
+        assert_eq!(
+            notes[0].source_url.as_deref(),
+            Some("https://example.com/post")
+        );
+        assert!(notes[0]
+            .location
+            .as_deref()
+            .unwrap()
+            .starts_with("clipped:"));
         assert!(notes[0].body_text.contains("saved for later"));
 
-        let atts = AttachmentRepo::new(&conn).list_for_note(notes[0].id).unwrap();
+        let atts = AttachmentRepo::new(&conn)
+            .list_for_note(notes[0].id)
+            .unwrap();
         assert_eq!(atts.len(), 1);
         assert_eq!(atts[0].filename, "hero.png");
         assert_eq!(atts[0].mime, "image/png");
@@ -428,12 +581,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = router(test_state(dir.path()));
         let ext = Some("chrome-extension://abc");
-        let (status, body) = call(&app, Method::POST, "/pair", ext, None, serde_json::json!({ "code": "testtoke" })).await;
+        let (status, body) = call(
+            &app,
+            Method::POST,
+            "/pair",
+            ext,
+            None,
+            serde_json::json!({ "code": "testtoke" }),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["ok"], true);
         assert_eq!(body["token"], "testtoken123456");
 
-        let (status, _) = call(&app, Method::POST, "/pair", ext, None, serde_json::json!({ "code": "nope" })).await;
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/pair",
+            ext,
+            None,
+            serde_json::json!({ "code": "nope" }),
+        )
+        .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
@@ -444,7 +613,15 @@ mod tests {
         let code = serde_json::json!({ "code": "testtoke" });
         let (status, _) = call(&app, Method::POST, "/pair", None, None, code.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _) = call(&app, Method::POST, "/pair", Some("https://evil.example"), None, code).await;
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/pair",
+            Some("https://evil.example"),
+            None,
+            code,
+        )
+        .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
@@ -454,11 +631,27 @@ mod tests {
         let app = router(test_state(dir.path()));
         let ext = Some("chrome-extension://abc");
         for _ in 0..MAX_PAIR_FAILURES {
-            let (status, _) = call(&app, Method::POST, "/pair", ext, None, serde_json::json!({ "code": "deadbeef" })).await;
+            let (status, _) = call(
+                &app,
+                Method::POST,
+                "/pair",
+                ext,
+                None,
+                serde_json::json!({ "code": "deadbeef" }),
+            )
+            .await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
         }
         // Even the right code is refused now, until Jotly restarts.
-        let (status, _) = call(&app, Method::POST, "/pair", ext, None, serde_json::json!({ "code": "testtoke" })).await;
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/pair",
+            ext,
+            None,
+            serde_json::json!({ "code": "testtoke" }),
+        )
+        .await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
 

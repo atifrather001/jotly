@@ -6,8 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
 use jotly_core::{DomainError, DomainResult};
+use rusqlite::Connection;
 
 /// A backup file on disk.
 #[derive(Debug, Clone)]
@@ -32,7 +32,11 @@ pub fn create_backup(conn: &Connection, backup_dir: &Path) -> DomainResult<Backu
         let _ = f.sync_all();
     }
     let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-    Ok(BackupFile { path: dest, created_at: stamp, size })
+    Ok(BackupFile {
+        path: dest,
+        created_at: stamp,
+        size,
+    })
 }
 
 /// List backups newest-first.
@@ -48,7 +52,11 @@ pub fn list_backups(backup_dir: &Path) -> DomainResult<Vec<BackupFile>> {
         if !path.is_file() {
             continue;
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         if !(name.starts_with("jotly-") && name.ends_with(".db")) {
             continue;
         }
@@ -57,7 +65,11 @@ pub fn list_backups(backup_dir: &Path) -> DomainResult<Vec<BackupFile>> {
             .trim_start_matches("jotly-")
             .trim_end_matches(".db")
             .to_string();
-        out.push(BackupFile { path, created_at, size });
+        out.push(BackupFile {
+            path,
+            created_at,
+            size,
+        });
     }
     out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(out)
@@ -68,10 +80,8 @@ pub fn prune_backups(backup_dir: &Path, keep: usize) -> DomainResult<usize> {
     let list = list_backups(backup_dir)?;
     let mut removed = 0;
     for (i, b) in list.iter().enumerate() {
-        if i >= keep {
-            if std::fs::remove_file(&b.path).is_ok() {
-                removed += 1;
-            }
+        if i >= keep && std::fs::remove_file(&b.path).is_ok() {
+            removed += 1;
         }
     }
     Ok(removed)
@@ -83,16 +93,24 @@ pub fn prune_backups(backup_dir: &Path, keep: usize) -> DomainResult<usize> {
 /// layout or WAL state.
 pub fn logical_content_hash(conn: &Connection) -> DomainResult<String> {
     let mut hasher = blake3::Hasher::new();
-    let mut append = |sql: &str, collect: &dyn Fn(&rusqlite::Row<'_>) -> String| -> DomainResult<()> {
-        let mut stmt = conn.prepare(sql).map_err(|e| DomainError::Storage(e.to_string()))?;
-        let mut rows = stmt.query([]).map_err(|e| DomainError::Storage(e.to_string()))?;
-        while let Some(row) = rows.next().map_err(|e| DomainError::Storage(e.to_string()))? {
-            let s = collect(row);
-            hasher.update(s.as_bytes());
-            hasher.update(b"\n");
-        }
-        Ok(())
-    };
+    let mut append =
+        |sql: &str, collect: &dyn Fn(&rusqlite::Row<'_>) -> String| -> DomainResult<()> {
+            let mut stmt = conn
+                .prepare(sql)
+                .map_err(|e| DomainError::Storage(e.to_string()))?;
+            let mut rows = stmt
+                .query([])
+                .map_err(|e| DomainError::Storage(e.to_string()))?;
+            while let Some(row) = rows
+                .next()
+                .map_err(|e| DomainError::Storage(e.to_string()))?
+            {
+                let s = collect(row);
+                hasher.update(s.as_bytes());
+                hasher.update(b"\n");
+            }
+            Ok(())
+        };
     append(
         "SELECT id,title,body_text,updated FROM notes ORDER BY id",
         &|row| {
@@ -108,11 +126,20 @@ pub fn logical_content_hash(conn: &Connection) -> DomainResult<String> {
     )?;
     append("SELECT id,name,stack FROM notebooks ORDER BY id", &|row| {
         let id: Vec<u8> = row.get::<_, Vec<u8>>(0).unwrap_or_default();
-        format!("B:{}:{}:{:?}", hex(&id), row.get::<_, String>(1).unwrap_or_default(), row.get::<_, Option<String>>(2).unwrap_or_default())
+        format!(
+            "B:{}:{}:{:?}",
+            hex(&id),
+            row.get::<_, String>(1).unwrap_or_default(),
+            row.get::<_, Option<String>>(2).unwrap_or_default()
+        )
     })?;
     append("SELECT id,name FROM tags ORDER BY id", &|row| {
         let id: Vec<u8> = row.get::<_, Vec<u8>>(0).unwrap_or_default();
-        format!("T:{}:{}", hex(&id), row.get::<_, String>(1).unwrap_or_default())
+        format!(
+            "T:{}:{}",
+            hex(&id),
+            row.get::<_, String>(1).unwrap_or_default()
+        )
     })?;
     Ok(hasher.finalize().to_hex().to_string())
 }
@@ -149,7 +176,8 @@ mod tests {
                     source_url: None,
                     location: None,
                     deleted_at: None,
-                }).unwrap();
+                })
+                .unwrap();
             }
         }
         let original = logical_content_hash(&conn).unwrap();
@@ -166,7 +194,7 @@ mod tests {
     fn prune_keeps_newest() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("jotly.db");
-        let conn = crate::open(&db).unwrap();
+        let _conn = crate::open(&db).unwrap();
         let bdir = dir.path().join("backups");
         // Create 3 backups with slightly different names by direct copy.
         for i in 0..3 {

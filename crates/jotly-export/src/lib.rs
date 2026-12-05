@@ -1,10 +1,9 @@
 //! Exporters: Markdown (with assets folder), HTML, PDF print layout, .enex,
 //! and full JSON backup.
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use uuid::Uuid;
-use chrono::Utc;
 
 use jotly_core::{Note, Notebook, Tag};
 
@@ -33,13 +32,10 @@ pub fn export_note_markdown(
     let md_path = output_dir.join(format!("{}.md", safe_filename(&note.title)));
     let mut md = String::new();
     md.push_str(&format!("# {}\n\n", note.title));
-    md.push_str(&format!(
-        "_Created: {}_\n\n",
-        note.created.to_rfc3339()
-    ));
+    md.push_str(&format!("_Created: {}_\n\n", note.created.to_rfc3339()));
     md.push_str(&format!("_Updated: {}_\n\n", note.updated.to_rfc3339()));
     md.push_str(&note_markdown_body(note));
-    md.push_str("\n");
+    md.push('\n');
     std::fs::write(&md_path, md).map_err(|e| ExportError::Io(e.to_string()))?;
     if options.include_attachments {
         let assets_dir = output_dir.join("assets");
@@ -134,8 +130,14 @@ pub fn export_notes_enex(
             "<content><![CDATA[<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\">\n<en-note>{}</en-note>]]></content>\n",
             note_enml_body(note)
         ));
-        body.push_str(&format!("<created>{}</created>\n", note.created.to_rfc3339()));
-        body.push_str(&format!("<updated>{}</updated>\n", note.updated.to_rfc3339()));
+        body.push_str(&format!(
+            "<created>{}</created>\n",
+            note.created.to_rfc3339()
+        ));
+        body.push_str(&format!(
+            "<updated>{}</updated>\n",
+            note.updated.to_rfc3339()
+        ));
         if let Some(tags) = tags_by_note.get(&note.id) {
             for t in tags {
                 body.push_str(&format!("<tag>{}</tag>\n", escape_xml(t)));
@@ -179,7 +181,11 @@ blockquote{{border-left:3px solid #6e8137;margin-left:0;padding-left:12px;color:
         escape_xml(&note.title),
         note.created.to_rfc3339(),
         note.updated.to_rfc3339(),
-        if note_html(note).is_some() { "" } else { " plain" },
+        if note_html(note).is_some() {
+            ""
+        } else {
+            " plain"
+        },
         note_html(note).unwrap_or_else(|| escape_xml(&note.body_text)),
     );
     if let Some(parent) = output_path.parent() {
@@ -196,8 +202,16 @@ pub fn export_note_pdf(note: &Note, output_path: &std::path::Path) -> Result<(),
 }
 
 /// Same as [`export_note_pdf`] with an explicit page size ("A4" or "Letter").
-pub fn export_note_pdf_sized(note: &Note, output_path: &std::path::Path, page_size: &str) -> Result<(), ExportError> {
-    let (pw, ph) = if page_size.eq_ignore_ascii_case("a4") { (595.0_f32, 842.0_f32) } else { (612.0, 792.0) };
+pub fn export_note_pdf_sized(
+    note: &Note,
+    output_path: &std::path::Path,
+    page_size: &str,
+) -> Result<(), ExportError> {
+    let (pw, ph) = if page_size.eq_ignore_ascii_case("a4") {
+        (595.0_f32, 842.0_f32)
+    } else {
+        (612.0, 792.0)
+    };
     let margin = 56.0_f32;
     let body_size = 11.0_f32;
     let leading = 15.0_f32;
@@ -207,18 +221,34 @@ pub fn export_note_pdf_sized(note: &Note, output_path: &std::path::Path, page_si
     // Lines: (font_size, bold, text)
     let mut lines: Vec<(f32, bool, String)> = Vec::new();
     lines.push((20.0, true, note.title.clone()));
-    lines.push((9.0, false, format!("Created {}  ·  Updated {}", note.created.format("%Y-%m-%d %H:%M"), note.updated.format("%Y-%m-%d %H:%M"))));
+    lines.push((
+        9.0,
+        false,
+        format!(
+            "Created {}  ·  Updated {}",
+            note.created.format("%Y-%m-%d %H:%M"),
+            note.updated.format("%Y-%m-%d %H:%M")
+        ),
+    ));
     lines.push((body_size, false, String::new()));
-    let text = match note_html(note) { Some(h) => html_to_markdown(&h), None => note.body_text.clone() };
+    let text = match note_html(note) {
+        Some(h) => html_to_markdown(&h),
+        None => note.body_text.clone(),
+    };
     for para in text.lines() {
         if para.trim().is_empty() {
             lines.push((body_size, false, String::new()));
             continue;
         }
-        let (bold, size, para) = if let Some(rest) = para.strip_prefix("# ") { (true, 16.0, rest) }
-            else if let Some(rest) = para.strip_prefix("## ") { (true, 14.0, rest) }
-            else if let Some(rest) = para.strip_prefix("### ") { (true, 12.5, rest) }
-            else { (false, body_size, para) };
+        let (bold, size, para) = if let Some(rest) = para.strip_prefix("# ") {
+            (true, 16.0, rest)
+        } else if let Some(rest) = para.strip_prefix("## ") {
+            (true, 14.0, rest)
+        } else if let Some(rest) = para.strip_prefix("### ") {
+            (true, 12.5, rest)
+        } else {
+            (false, body_size, para)
+        };
         let width = ((max_chars as f32) * body_size / size) as usize;
         for w in wrap_text(para, width.max(20)) {
             lines.push((size, bold, w));
@@ -230,14 +260,25 @@ pub fn export_note_pdf_sized(note: &Note, output_path: &std::path::Path, page_si
     let mut cur = String::new();
     let mut y = ph - margin;
     for (size, bold, t) in &lines {
-        let step = if *size > body_size { size * 1.35 } else { leading };
+        let step = if *size > body_size {
+            size * 1.35
+        } else {
+            leading
+        };
         if y - step < margin {
             pages.push(std::mem::take(&mut cur));
             y = ph - margin;
         }
         y -= step;
         if !t.is_empty() {
-            cur.push_str(&format!("BT /{} {} Tf {} {} Td ({}) Tj ET\n", if *bold { "F2" } else { "F1" }, size, margin, y, escape_pdf_string(&to_winansi(t))));
+            cur.push_str(&format!(
+                "BT /{} {} Tf {} {} Td ({}) Tj ET\n",
+                if *bold { "F2" } else { "F1" },
+                size,
+                margin,
+                y,
+                escape_pdf_string(&to_winansi(t))
+            ));
         }
     }
     pages.push(cur);
@@ -247,15 +288,28 @@ pub fn export_note_pdf_sized(note: &Note, output_path: &std::path::Path, page_si
     let n = pages.len();
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 5 + i * 2)).collect();
     objs.push("<< /Type /Catalog /Pages 2 0 R >>".into());
-    objs.push(format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), n));
-    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into());
-    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".into());
+    objs.push(format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kids.join(" "),
+        n
+    ));
+    objs.push(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+    );
+    objs.push(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
+            .into(),
+    );
     for (i, content) in pages.iter().enumerate() {
         objs.push(format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
             pw, ph, 6 + i * 2
         ));
-        objs.push(format!("<< /Length {} >>\nstream\n{}endstream", content.len(), content));
+        objs.push(format!(
+            "<< /Length {} >>\nstream\n{}endstream",
+            content.len(),
+            content
+        ));
     }
     let mut out: Vec<u8> = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::with_capacity(objs.len());
@@ -268,7 +322,14 @@ pub fn export_note_pdf_sized(note: &Note, output_path: &std::path::Path, page_si
     for off in offsets {
         out.extend_from_slice(format!("{:010} 00000 n \n", off).as_bytes());
     }
-    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objs.len() + 1, xref).as_bytes());
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+            objs.len() + 1,
+            xref
+        )
+        .as_bytes(),
+    );
     if let Some(parent) = output_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| ExportError::Io(e.to_string()))?;
     }
@@ -284,24 +345,30 @@ fn wrap_text(s: &str, width: usize) -> Vec<String> {
         if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
             out.push(std::mem::take(&mut line));
         }
-        if !line.is_empty() { line.push(' '); }
+        if !line.is_empty() {
+            line.push(' ');
+        }
         line.push_str(word);
     }
-    if !line.is_empty() || out.is_empty() { out.push(line); }
+    if !line.is_empty() || out.is_empty() {
+        out.push(line);
+    }
     out
 }
 
 /// Map text to the WinAnsi subset understood by the base-14 fonts.
 fn to_winansi(s: &str) -> String {
-    s.chars().map(|c| match c {
-        '\u{2018}' | '\u{2019}' => '\'',
-        '\u{201C}' | '\u{201D}' => '"',
-        '\u{2013}' | '\u{2014}' => '-',
-        '\u{2022}' | '\u{00B7}' => '-',
-        '\u{2610}' => '[',
-        c if (c as u32) < 0x7F => c,
-        _ => '?',
-    }).collect()
+    s.chars()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201C}' | '\u{201D}' => '"',
+            '\u{2013}' | '\u{2014}' => '-',
+            '\u{2022}' | '\u{00B7}' => '-',
+            '\u{2610}' => '[',
+            c if (c as u32) < 0x7F => c,
+            _ => '?',
+        })
+        .collect()
 }
 
 /// Rich HTML body of a note, when it was written with the rich-text editor
@@ -331,9 +398,19 @@ fn to_xhtml(html: &str) -> String {
     while let Some(i) = rest.find('<') {
         out.push_str(&rest[..i]);
         let after = &rest[i..];
-        let end = match after.find('>') { Some(e) => e, None => { out.push_str(after); return out; } };
+        let end = match after.find('>') {
+            Some(e) => e,
+            None => {
+                out.push_str(after);
+                return out;
+            }
+        };
         let tag = &after[..=end];
-        let name: String = tag[1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+        let name: String = tag[1..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_ascii_lowercase();
         if matches!(name.as_str(), "br" | "hr" | "img") && !tag.ends_with("/>") {
             out.push_str(&tag[..tag.len() - 1]);
             out.push_str("/>");
@@ -362,7 +439,12 @@ fn attr(tag: &str, name: &str) -> Option<String> {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+    s.replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
 }
 
 /// Small HTML → Markdown converter for the editor's subset of HTML
@@ -379,64 +461,151 @@ pub fn html_to_markdown(html: &str) -> String {
     let mut in_cell = false;
     let mut cell_paras = 0usize;
     let mut rest = html;
-    let newline = |out: &mut String| { if !out.is_empty() && !out.ends_with('\n') { out.push('\n'); } };
+    let newline = |out: &mut String| {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+    };
     while !rest.is_empty() {
         if let Some(i) = rest.find('<') {
             let text = &rest[..i];
             if !text.is_empty() {
                 let t = unescape(text);
-                if in_pre { out.push_str(&t); }
-                else if in_cell { out.push_str(&t.replace('\n', " ").replace('|', "\\|")); }
-                else { out.push_str(&t.replace('\n', " ")); }
+                if in_pre {
+                    out.push_str(&t);
+                } else if in_cell {
+                    out.push_str(&t.replace('\n', " ").replace('|', "\\|"));
+                } else {
+                    out.push_str(&t.replace('\n', " "));
+                }
             }
             let after = &rest[i..];
-            let end = match after.find('>') { Some(e) => e, None => break };
+            let end = match after.find('>') {
+                Some(e) => e,
+                None => break,
+            };
             let tag = &after[..=end];
             rest = &after[end + 1..];
             let closing = tag.starts_with("</");
-            let name: String = tag.trim_start_matches("</").trim_start_matches('<')
-                .chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+            let name: String = tag
+                .trim_start_matches("</")
+                .trim_start_matches('<')
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+                .to_ascii_lowercase();
             match (name.as_str(), closing) {
-                ("h1", false) => { newline(&mut out); out.push_str("# "); }
-                ("h2", false) => { newline(&mut out); out.push_str("## "); }
-                ("h3", false) => { newline(&mut out); out.push_str("### "); }
-                ("h4", false) | ("h5", false) | ("h6", false) => { newline(&mut out); out.push_str("#### "); }
-                ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", true) => { out.push_str("\n\n"); }
+                ("h1", false) => {
+                    newline(&mut out);
+                    out.push_str("# ");
+                }
+                ("h2", false) => {
+                    newline(&mut out);
+                    out.push_str("## ");
+                }
+                ("h3", false) => {
+                    newline(&mut out);
+                    out.push_str("### ");
+                }
+                ("h4", false) | ("h5", false) | ("h6", false) => {
+                    newline(&mut out);
+                    out.push_str("#### ");
+                }
+                ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", true) => {
+                    out.push_str("\n\n");
+                }
                 ("p", false) | ("div", false) if in_cell => {
-                    if cell_paras > 0 { out.push_str("<br>"); }
+                    if cell_paras > 0 {
+                        out.push_str("<br>");
+                    }
                     cell_paras += 1;
                 }
                 ("p", true) | ("div", true) if in_cell => {}
                 ("br", _) if in_cell => out.push_str("<br>"),
                 ("p", false) | ("div", false) => {
-                    if list_stack.is_empty() { newline(&mut out); }
-                    if quote > 0 && list_stack.is_empty() { out.push_str(&"> ".repeat(quote)); }
+                    if list_stack.is_empty() {
+                        newline(&mut out);
+                    }
+                    if quote > 0 && list_stack.is_empty() {
+                        out.push_str(&"> ".repeat(quote));
+                    }
                 }
-                ("p", true) | ("div", true) => { if list_stack.is_empty() { out.push_str("\n\n"); } }
-                ("br", _) => { out.push('\n'); if quote > 0 { out.push_str(&"> ".repeat(quote)); } }
+                ("p", true) | ("div", true) => {
+                    if list_stack.is_empty() {
+                        out.push_str("\n\n");
+                    }
+                }
+                ("br", _) => {
+                    out.push('\n');
+                    if quote > 0 {
+                        out.push_str(&"> ".repeat(quote));
+                    }
+                }
                 ("strong" | "b", _) => out.push_str("**"),
                 ("em" | "i", _) => out.push('*'),
                 ("s" | "del" | "strike", _) => out.push_str("~~"),
                 ("mark", _) => out.push_str("=="),
                 ("code", _) if !in_pre => out.push('`'),
-                ("pre", false) => { newline(&mut out); out.push_str("```\n"); in_pre = true; }
-                ("pre", true) => { newline(&mut out); out.push_str("```\n\n"); in_pre = false; }
-                ("blockquote", false) => { quote += 1; }
-                ("blockquote", true) => { quote = quote.saturating_sub(1); out.push('\n'); }
-                ("hr", _) => { newline(&mut out); out.push_str("\n---\n\n"); }
-                ("a", false) => { link_href = attr(tag, "href"); out.push('['); }
-                ("a", true) => { out.push_str(&format!("]({})", link_href.take().unwrap_or_default())); }
-                ("img", _) => { out.push_str(&format!("![{}]({})", attr(tag, "alt").unwrap_or_default(), attr(tag, "src").unwrap_or_default())); }
-                ("ul", false) => { task_list = tag.contains("taskList"); newline(&mut out); list_stack.push((false, 0)); }
-                ("ol", false) => { newline(&mut out); list_stack.push((true, 0)); }
-                ("ul" | "ol", true) => { list_stack.pop(); task_list = false; if list_stack.is_empty() { out.push('\n'); } }
+                ("pre", false) => {
+                    newline(&mut out);
+                    out.push_str("```\n");
+                    in_pre = true;
+                }
+                ("pre", true) => {
+                    newline(&mut out);
+                    out.push_str("```\n\n");
+                    in_pre = false;
+                }
+                ("blockquote", false) => {
+                    quote += 1;
+                }
+                ("blockquote", true) => {
+                    quote = quote.saturating_sub(1);
+                    out.push('\n');
+                }
+                ("hr", _) => {
+                    newline(&mut out);
+                    out.push_str("\n---\n\n");
+                }
+                ("a", false) => {
+                    link_href = attr(tag, "href");
+                    out.push('[');
+                }
+                ("a", true) => {
+                    out.push_str(&format!("]({})", link_href.take().unwrap_or_default()));
+                }
+                ("img", _) => {
+                    out.push_str(&format!(
+                        "![{}]({})",
+                        attr(tag, "alt").unwrap_or_default(),
+                        attr(tag, "src").unwrap_or_default()
+                    ));
+                }
+                ("ul", false) => {
+                    task_list = tag.contains("taskList");
+                    newline(&mut out);
+                    list_stack.push((false, 0));
+                }
+                ("ol", false) => {
+                    newline(&mut out);
+                    list_stack.push((true, 0));
+                }
+                ("ul" | "ol", true) => {
+                    list_stack.pop();
+                    task_list = false;
+                    if list_stack.is_empty() {
+                        out.push('\n');
+                    }
+                }
                 ("li", false) => {
                     newline(&mut out);
                     let depth = list_stack.len().saturating_sub(1);
                     out.push_str(&"  ".repeat(depth));
                     if let Some(top) = list_stack.last_mut() {
                         if task_list || tag.contains("data-checked") {
-                            let checked = attr(tag, "data-checked").map(|v| v == "true").unwrap_or(false);
+                            let checked = attr(tag, "data-checked")
+                                .map(|v| v == "true")
+                                .unwrap_or(false);
                             out.push_str(if checked { "- [x] " } else { "- [ ] " });
                         } else if top.0 {
                             top.1 += 1;
@@ -447,15 +616,42 @@ pub fn html_to_markdown(html: &str) -> String {
                     }
                 }
                 ("li", true) => {}
-                ("tr", false) => { newline(&mut out); out.push('|'); row_cells = 0; header_row = false; }
+                ("tr", false) => {
+                    newline(&mut out);
+                    out.push('|');
+                    row_cells = 0;
+                    header_row = false;
+                }
                 ("tr", true) => {
                     out.push('\n');
-                    if header_row { out.push('|'); for _ in 0..row_cells { out.push_str(" --- |"); } out.push('\n'); }
+                    if header_row {
+                        out.push('|');
+                        for _ in 0..row_cells {
+                            out.push_str(" --- |");
+                        }
+                        out.push('\n');
+                    }
                 }
-                ("th", false) => { header_row = true; in_cell = true; cell_paras = 0; out.push(' '); }
-                ("td", false) => { in_cell = true; cell_paras = 0; out.push(' '); }
-                ("th" | "td", true) => { in_cell = false; out.push_str(" |"); row_cells += 1; }
-                ("table", false) => { newline(&mut out); out.push('\n'); }
+                ("th", false) => {
+                    header_row = true;
+                    in_cell = true;
+                    cell_paras = 0;
+                    out.push(' ');
+                }
+                ("td", false) => {
+                    in_cell = true;
+                    cell_paras = 0;
+                    out.push(' ');
+                }
+                ("th" | "td", true) => {
+                    in_cell = false;
+                    out.push_str(" |");
+                    row_cells += 1;
+                }
+                ("table", false) => {
+                    newline(&mut out);
+                    out.push('\n');
+                }
                 ("table", true) => out.push('\n'),
                 _ => {}
             }
@@ -468,17 +664,37 @@ pub fn html_to_markdown(html: &str) -> String {
     let mut collapsed = String::with_capacity(out.len());
     let mut nl = 0;
     for c in out.chars() {
-        if c == '\n' { nl += 1; if nl <= 2 { collapsed.push(c); } } else { nl = 0; collapsed.push(c); }
+        if c == '\n' {
+            nl += 1;
+            if nl <= 2 {
+                collapsed.push(c);
+            }
+        } else {
+            nl = 0;
+            collapsed.push(c);
+        }
     }
     collapsed.trim().to_string()
 }
 
 fn safe_filename(title: &str) -> String {
-    title.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect()
+    title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 fn escape_xml(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn escape_pdf_string(s: &str) -> String {
@@ -505,7 +721,10 @@ mod tests {
     fn tiptap_table_cells_become_single_line_markdown() {
         let html = "<ul><li><p>item</p></li></ul><table><tbody><tr><th><p>a</p></th><th><p>b|c</p></th></tr><tr><td><p>1</p><p>x</p></td><td><p>2</p></td></tr></tbody></table>";
         let md = super::html_to_markdown(html);
-        assert!(md.contains("- item\n\n| a | b\\|c |\n| --- | --- |\n| 1<br>x | 2 |"), "{md}");
+        assert!(
+            md.contains("- item\n\n| a | b\\|c |\n| --- | --- |\n| 1<br>x | 2 |"),
+            "{md}"
+        );
     }
 
     use super::*;
@@ -513,7 +732,7 @@ mod tests {
 
     fn sample_note() -> Note {
         Note {
-            id: Uuid::now_v7(),
+            id: uuid::Uuid::now_v7(),
             notebook_id: None,
             title: "Test Note".into(),
             body_ydoc: b"{}".to_vec(),
@@ -532,7 +751,11 @@ mod tests {
     fn export_markdown() {
         let note = sample_note();
         let dir = tempfile::tempdir().unwrap();
-        let opts = ExportOptions { include_attachments: false, embed_images: false, pdf_page_size: "A4".into() };
+        let opts = ExportOptions {
+            include_attachments: false,
+            embed_images: false,
+            pdf_page_size: "A4".into(),
+        };
         export_note_markdown(&note, dir.path(), &opts).unwrap();
         let md = std::fs::read_to_string(dir.path().join("Test Note.md")).unwrap();
         assert!(md.contains("# Test Note"));
@@ -562,7 +785,7 @@ mod tests {
     fn export_json_backup_roundtrip() {
         let note = sample_note();
         let file = NamedTempFile::new().unwrap();
-        crate::export_json_backup(&[note.clone()], &[], &[], file.path()).unwrap();
+        crate::export_json_backup(std::slice::from_ref(&note), &[], &[], file.path()).unwrap();
         let json = std::fs::read_to_string(file.path()).unwrap();
         assert!(json.contains("Test Note"));
     }
@@ -577,9 +800,19 @@ mod tests {
         assert!(pdf.contains("(Test Note) Tj"));
         assert!(pdf.contains("Hello <world> & friends"));
         // xref offsets must point at real objects
-        let xref_at: usize = pdf.rsplit("startxref\n").next().unwrap().lines().next().unwrap().parse().unwrap();
+        let xref_at: usize = pdf
+            .rsplit("startxref\n")
+            .next()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
         assert!(pdf[xref_at..].starts_with("xref"));
-        let first_obj: usize = pdf[xref_at..].lines().nth(3).unwrap()[..10].parse().unwrap();
+        let first_obj: usize = pdf[xref_at..].lines().nth(3).unwrap()[..10]
+            .parse()
+            .unwrap();
         assert!(pdf[first_obj..].starts_with("1 0 obj"));
     }
 

@@ -117,7 +117,10 @@ fn query_syntax_cases() {
     assert_eq!(q.free_text, vec!["a", "b"]);
 
     // combined filters
-    let q = parse("notebook:Work tag:project -tag:archive intitle:quarterly updated:-7d todo:true has:pdf").unwrap();
+    let q = parse(
+        "notebook:Work tag:project -tag:archive intitle:quarterly updated:-7d todo:true has:pdf",
+    )
+    .unwrap();
     assert_eq!(q.notebook.as_deref(), Some("Work"));
     assert_eq!(q.include_tags, vec!["project"]);
     assert_eq!(q.exclude_tags, vec!["archive"]);

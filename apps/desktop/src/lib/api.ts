@@ -8,7 +8,7 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 
 export const isTauri = (): boolean =>
-  typeof window !== 'undefined' && !!(window as any).__TAURI_INTERNALS__;
+  typeof window !== 'undefined' && !!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
 
 export async function call<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   if (isTauri()) return tauriInvoke<T>(cmd, args);

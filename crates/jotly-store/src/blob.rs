@@ -57,7 +57,9 @@ impl BlobStore {
         let mut hasher = blake3::Hasher::new();
         let mut buf = [0u8; 64 * 1024];
         loop {
-            let n = f.read(&mut buf).map_err(|e| DomainError::Storage(e.to_string()))?;
+            let n = f
+                .read(&mut buf)
+                .map_err(|e| DomainError::Storage(e.to_string()))?;
             if n == 0 {
                 break;
             }
@@ -89,8 +91,15 @@ impl BlobStore {
         let hash = Self::hash_bytes(data);
         let dest = self.path_for(&hash)?;
         if dest.exists() {
-            let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(data.len() as u64);
-            return Ok(StoredBlob { hash, size, path: dest, deduplicated: true });
+            let size = std::fs::metadata(&dest)
+                .map(|m| m.len())
+                .unwrap_or(data.len() as u64);
+            return Ok(StoredBlob {
+                hash,
+                size,
+                path: dest,
+                deduplicated: true,
+            });
         }
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| DomainError::Storage(e.to_string()))?;
@@ -101,15 +110,23 @@ impl BlobStore {
             .join("tmp")
             .join(format!("{}.tmp", uuid::Uuid::now_v7()));
         {
-            let mut f = std::fs::File::create(&tmp).map_err(|e| DomainError::Storage(e.to_string()))?;
-            f.write_all(data).map_err(|e| DomainError::Storage(e.to_string()))?;
-            f.sync_all().map_err(|e| DomainError::Storage(e.to_string()))?;
+            let mut f =
+                std::fs::File::create(&tmp).map_err(|e| DomainError::Storage(e.to_string()))?;
+            f.write_all(data)
+                .map_err(|e| DomainError::Storage(e.to_string()))?;
+            f.sync_all()
+                .map_err(|e| DomainError::Storage(e.to_string()))?;
         }
         std::fs::rename(&tmp, &dest).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             DomainError::Storage(e.to_string())
         })?;
-        Ok(StoredBlob { hash, size: data.len() as u64, path: dest, deduplicated: false })
+        Ok(StoredBlob {
+            hash,
+            size: data.len() as u64,
+            path: dest,
+            deduplicated: false,
+        })
     }
 
     /// Store an existing file atomically (streamed), deduplicating by hash.
@@ -118,7 +135,12 @@ impl BlobStore {
         let dest = self.path_for(&hash)?;
         if dest.exists() {
             let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-            return Ok(StoredBlob { hash, size, path: dest, deduplicated: true });
+            return Ok(StoredBlob {
+                hash,
+                size,
+                path: dest,
+                deduplicated: true,
+            });
         }
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| DomainError::Storage(e.to_string()))?;
@@ -134,14 +156,20 @@ impl BlobStore {
                 .write(true)
                 .open(&tmp)
                 .map_err(|e| DomainError::Storage(e.to_string()))?;
-            f.sync_all().map_err(|e| DomainError::Storage(e.to_string()))?;
+            f.sync_all()
+                .map_err(|e| DomainError::Storage(e.to_string()))?;
         }
         let size = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
         std::fs::rename(&tmp, &dest).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             DomainError::Storage(e.to_string())
         })?;
-        Ok(StoredBlob { hash, size, path: dest, deduplicated: false })
+        Ok(StoredBlob {
+            hash,
+            size,
+            path: dest,
+            deduplicated: false,
+        })
     }
 
     /// Read a blob's bytes.

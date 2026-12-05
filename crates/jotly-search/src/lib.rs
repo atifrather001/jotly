@@ -67,7 +67,14 @@ pub fn parse(query: &str) -> Result<ParsedQuery, SearchError> {
             let k = &t[..idx];
             let v = &t[idx + 1..];
             if is_known_key(k) {
-                (k.to_string(), if v.is_empty() { None } else { Some(v.to_string()) })
+                (
+                    k.to_string(),
+                    if v.is_empty() {
+                        None
+                    } else {
+                        Some(v.to_string())
+                    },
+                )
             } else {
                 (String::new(), None)
             }
@@ -111,7 +118,10 @@ pub fn parse(query: &str) -> Result<ParsedQuery, SearchError> {
 }
 
 fn is_known_key(k: &str) -> bool {
-    matches!(k, "notebook" | "tag" | "-tag" | "intitle" | "created" | "updated" | "todo" | "has" | "source")
+    matches!(
+        k,
+        "notebook" | "tag" | "-tag" | "intitle" | "created" | "updated" | "todo" | "has" | "source"
+    )
 }
 
 fn apply_filter(pq: &mut ParsedQuery, key: &str, val: &str) {
@@ -126,15 +136,21 @@ fn apply_filter(pq: &mut ParsedQuery, key: &str, val: &str) {
         }
         "created" => match parse_relative_or_absolute(val) {
             Some(v) => {
-                if v.0 == ">" { pq.created_after = Some(v.1); }
-                else if v.0 == "<" { pq.created_before = Some(v.1); }
+                if v.0 == ">" {
+                    pq.created_after = Some(v.1);
+                } else if v.0 == "<" {
+                    pq.created_before = Some(v.1);
+                }
             }
             None => pq.free_text.push(val.to_string()),
         },
         "updated" => match parse_relative_or_absolute(val) {
             Some(v) => {
-                if v.0 == ">" { pq.updated_after = Some(v.1); }
-                else if v.0 == "<" { pq.updated_before = Some(v.1); }
+                if v.0 == ">" {
+                    pq.updated_after = Some(v.1);
+                } else if v.0 == "<" {
+                    pq.updated_before = Some(v.1);
+                }
             }
             None => pq.free_text.push(val.to_string()),
         },
@@ -180,7 +196,11 @@ pub fn to_fts(pq: &ParsedQuery) -> (String, Vec<String>) {
         filters.push(format!("tag IN ('{}')", t.escape_sql()));
     }
 
-    let fts = if parts.is_empty() { "*".to_string() } else { parts.join(" OR ") };
+    let fts = if parts.is_empty() {
+        "*".to_string()
+    } else {
+        parts.join(" OR ")
+    };
     (fts, filters)
 }
 
@@ -237,10 +257,14 @@ trait SqlEscape {
     fn escape_sql(&self) -> String;
 }
 impl SqlEscape for str {
-    fn escape_sql(&self) -> String { self.replace('\'', "''") }
+    fn escape_sql(&self) -> String {
+        self.replace('\'', "''")
+    }
 }
 impl SqlEscape for String {
-    fn escape_sql(&self) -> String { self.replace('\'', "''") }
+    fn escape_sql(&self) -> String {
+        self.replace('\'', "''")
+    }
 }
 
 /// Rank results using BM25 with title/tag boosts and recency boost.
@@ -300,7 +324,10 @@ mod tests {
     #[test]
     fn parse_basic() {
         let q = parse("meeting project").unwrap();
-        assert_eq!(q.free_text, vec!["meeting".to_string(), "project".to_string()]);
+        assert_eq!(
+            q.free_text,
+            vec!["meeting".to_string(), "project".to_string()]
+        );
     }
 
     #[test]
@@ -366,8 +393,17 @@ mod tests {
             deleted_at: None,
         };
         let results = rank(vec![old.clone(), recent.clone()], "body");
-        let recent_score = results.iter().find(|r| r.note.id == recent.id).unwrap().score;
+        let recent_score = results
+            .iter()
+            .find(|r| r.note.id == recent.id)
+            .unwrap()
+            .score;
         let old_score = results.iter().find(|r| r.note.id == old.id).unwrap().score;
-        assert!(recent_score > old_score, "recent short title should rank higher: {} > {}", recent_score, old_score);
+        assert!(
+            recent_score > old_score,
+            "recent short title should rank higher: {} > {}",
+            recent_score,
+            old_score
+        );
     }
 }

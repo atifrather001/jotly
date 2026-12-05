@@ -40,7 +40,13 @@ pub fn init(data_dir: &Path, db_path: &Path) -> Result<(), String> {
     let id = crate::cloud_backup::device_id(data_dir);
     // Same attachment store as the commands and the clipper use.
     let blobs = data_dir.join("blobs-root");
-    let engine = Engine::open(data_dir, db_path, &blobs, &id, &crate::cloud_backup::device_name())?;
+    let engine = Engine::open(
+        data_dir,
+        db_path,
+        &blobs,
+        &id,
+        &crate::cloud_backup::device_name(),
+    )?;
     let _ = ENGINE.set(Mutex::new(engine));
     Ok(())
 }
@@ -159,7 +165,10 @@ pub fn folder_sync_discover(extra: Option<String>) -> Result<Discovery, String> 
         .map(|f| (f.name, PathBuf::from(f.path)))
         .collect();
     if let Some(x) = extra.filter(|x| !x.trim().is_empty()) {
-        roots.insert(0, ("Typed folder".into(), jotly_folder_sync::clean_path(&x)));
+        roots.insert(
+            0,
+            ("Typed folder".into(), jotly_folder_sync::clean_path(&x)),
+        );
     }
     with(|e| Ok(e.discover(&roots)))
 }
