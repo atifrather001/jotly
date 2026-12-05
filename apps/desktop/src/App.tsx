@@ -1,3 +1,6 @@
+import { AboutDialog } from './components/About';
+import { TemplatePicker } from './components/TemplatePicker';
+import { SharedNotebookDialog } from './components/SharedNotebookDialog';
 import { Show, Switch, Match, createSignal, onMount, onCleanup } from 'solid-js';
 
 // Views
@@ -13,7 +16,9 @@ import { LockScreen } from './views/LockScreen';
 import { Onboarding, isOnboarded } from './views/Onboarding';
 import { CommandPalette } from './components/CommandPalette';
 import { Shortcuts } from './components/Shortcuts';
+import { DialogHost, ToastHost } from './components/Overlays';
 import { useApp } from './stores/app';
+import { listen } from '@tauri-apps/api/event';
 import { setLocale } from './i18n';
 
 export function App() {
@@ -23,7 +28,60 @@ export function App() {
 
   onMount(() => {
     setLocale('en');
+    app.loadAll();
+    app.loadTemplates();
+    // Another computer saved newer notes to the shared backup folder?
+    window.setTimeout(() => {
+      app.cloudBackupStatus().then((st) => {
+        if (st.newer_from) {
+          app.toast(`Newer notes from ${st.newer_from.device_name} are in your backup folder (${new Date(st.newer_from.at).toLocaleString()}).`, 'info', {
+            label: 'Review',
+            run: () => app.setView('settings'),
+          });
+        }
+      }).catch(() => {});
+    }, 1500);
+    app.refreshLockStatus().catch(() => {});
+    // macOS app menu → "About Jotly" opens our own About window.
+    let unlistenAbout: (() => void) | undefined;
+    listen('open-about', () => app.openAbout())
+      .then((un) => (unlistenAbout = un))
+      .catch(() => {});
+    onCleanup(() => unlistenAbout?.());
+    const activity = () => app.touchActivity();
+    const actTimer = window.setInterval(() => app.checkAutoLock().catch(() => {}), 30_000);
+    window.addEventListener('keydown', activity, { passive: true });
+    window.addEventListener('mousedown', activity, { passive: true });
+    onCleanup(() => {
+      clearInterval(actTimer);
+      window.removeEventListener('keydown', activity);
+      window.removeEventListener('mousedown', activity);
+    });
     const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        app.createNote('', '');
+        return;
+      }
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        app.openTemplatePicker();
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
+        e.preventDefault();
+        app.setView('settings');
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const nb = app.notebooks()[Number(e.key) - 1];
+        if (nb) {
+          e.preventDefault();
+          app.openFilter({ kind: 'notebook', id: nb.id });
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const typing =
         target &&
@@ -38,7 +96,8 @@ export function App() {
   });
 
   return (
-    <Show when={!app.locked()} fallback={<LockScreen app={app} />}>
+    <>
+      <Show when={!app.locked()} fallback={<LockScreen app={app} />}>
       <Show when={onboarded()} fallback={<Onboarding app={app} onDone={() => setOnboarded(true)} />}>
         <a href="#main" class="skip-link">
           Skip to content
@@ -73,7 +132,13 @@ export function App() {
           <CommandPalette app={app} />
           <Shortcuts open={shortcutsOpen()} onClose={() => setShortcutsOpen(false)} />
         </div>
+        </Show>
       </Show>
-    </Show>
+      <AboutDialog app={app} />
+      <TemplatePicker app={app} />
+      <SharedNotebookDialog app={app} />
+      <DialogHost app={app} />
+      <ToastHost app={app} />
+    </>
   );
 }

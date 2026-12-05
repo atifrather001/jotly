@@ -1,5 +1,166 @@
 # Changelog
 
+## [0.19.0] — 2026-12-05 — About window
+
+### Changed
+- On macOS, Jotly → About Jotly in the menu bar now opens Jotly's own About
+  window (app name, version, GitHub / Report issue / Licenses, version info
+  with Copy, credits) instead of the plain system panel. It matches the About
+  window of NexaReel.
+- About window footer now states the license and links to the source.
+- Version info shows Apple Silicon as arm64.
+
+### Added
+- Jotly is now released under the MIT License (`LICENSE`).
+
+## [0.17.0] — 2026-12-05 — Web clipper pairing
+
+### Added
+- Settings → Web clipper shows the port and pairing code for the Jotly Web
+  Clipper browser extension, with Copy buttons.
+- README section on the browser extension: what it does, supported browsers,
+  how to install it and how it connects to Jotly.
+
+### Changed
+- The clipper's port and pairing code now stay the same when Jotly restarts
+  (saved in `clipper.json`), so the extension only needs pairing once. Jotly
+  tries port 48613 first and keeps whatever port it ends up using.
+- Pairing tokens are 128-bit random values instead of time-based IDs.
+- Pairing only answers browser extensions and stops after 20 wrong codes
+  until Jotly restarts.
+
+## [0.15.0] — 2026-12-04 — Templates, find in note and multi-select
+
+### Added
+- New note from template: template picker (button next to New note,
+  Ctrl+Shift+N, command palette) with built-in and your own templates,
+  preview, search and delete for your templates.
+- Find in note (Ctrl+F): highlights every match, "N of M" count, next and
+  previous, case-sensitive option, Replace and Replace all.
+- Select several notes (Ctrl/⌘-click, Shift-click, Ctrl+A) to move them to a
+  notebook, tag them, star them or move them to the trash together, with one
+  Undo.
+- Quick delete from the note list: hover trash icon, right-click menu and the
+  Delete key, with Undo.
+
+### Added
+- Cloud backup intervals of 2, 6, 10 and 24 hours. The interval counts from
+  the last backup across restarts, and Jotly also backs up on quit when
+  anything changed.
+- Two computers can share one backup folder safely: each backup records
+  which computer wrote it (`device.json`). A computer that hasn't restored
+  the other's newer notes won't overwrite them automatically; Settings and a
+  startup message offer "Restore latest", and Back up now asks first.
+
+### Changed
+- New green and gold notebook-and-quill app icon (window, taskbar/Dock,
+  tray, sidebar, About, installers).
+- The window opens at about 90% of the screen (up to 1680x1050), centred.
+- Note tags always run left to right; in a narrow window they move to their
+  own row under the note toolbar instead of stacking one per line.
+
+### Fixed
+- Tags added with Add tag or the multi-select Tag button now also appear in
+  the note as #hashtags on its first line, so chips and text match.
+- Tags on a note now have a clear round × on the top-right corner to remove
+  them.
+- "Save as template" keeps the note's formatting (headings, lists, tables)
+  and the `{{title}}` placeholder.
+
+### Removed
+- Quick capture item in the tray menu (feature dropped). The web clipper
+  extension is no longer planned.
+
+## [0.14.0] — 2026-12-04 — Hashtags, Markdown and cloud-folder backup
+
+### Added
+- #hashtags typed in a note become tags automatically and are highlighted in
+  the editor. Nested tags (`#home/kitchen`) work. Deleting the hashtag removes
+  the tag it added; tags added by hand are never removed. Encrypted notes are
+  skipped.
+- Markdown paste: plain-text Markdown pasted into a note becomes headings,
+  lists, checklists, tables, code blocks, quotes and links.
+- Markdown import (Settings → Import): pick `.md` files or a whole folder
+  (each folder becomes a notebook). Front-matter title and tags, the first
+  `#` heading and #hashtags are used. Works with Obsidian, Bear, Joplin and
+  Notion exports.
+- Cloud backup (Settings → Cloud backup): pick a OneDrive, iCloud Drive,
+  Google Drive or Dropbox folder (detected automatically) or any path. Jotly
+  writes a consistent database snapshot (`Jotly Backup/jotly-library.db`),
+  keeps the last 10 dated snapshots in `history/`, and optionally a Markdown
+  copy of every non-encrypted note. Runs every 5/15/30/60 minutes when the
+  library changed, or on demand. Restore replaces the local library with any
+  snapshot after saving the current one to `backups/pre-restore-*.db`.
+  Scheduled runs never overwrite an existing backup with an empty library, so
+  a fresh install can be pointed at the folder and then restored.
+
+- New NexaSecureAI notebook logo for the app, installer, taskbar, tray,
+  sidebar, lock screen and welcome screens.
+- About Jotly window (click the sidebar logo, or Settings → About Jotly):
+  version, publisher, GitHub / Report issue / Licenses buttons, copyable
+  version info (Jotly, Tauri, WebView, OS) and the third-party license list.
+- Settings → Hashtags: turn #words into tags only on the line under the title
+  (default), anywhere, or never.
+- Ctrl+, opens Settings; Ctrl+1…9 opens notebooks in sidebar order.
+- docs/feature-test-checklist.md: every feature with a step to test it.
+
+### Fixed
+- A # in the note body (Markdown or text like `#Heading`) was turned into a
+  tag. By default only the first line under the title is read for tags.
+- Removing a tag from its last note left it in the sidebar. Such tags are now
+  deleted, also after Delete forever / Empty trash; unused tags left over from
+  earlier builds are cleaned up once on start.
+- Removing a tag chip now also removes its #hashtag from the text, so the tag
+  doesn't come back on the next save.
+- Cloud backup showed two identical "Use OneDrive" buttons when both a
+  personal and a work/school OneDrive exist; buttons now name the account.
+- Markdown export of tables: Tiptap wraps cell text in paragraphs, which broke
+  rows across lines. Cells are now single-line and `|` is escaped.
+
+### Verified
+- `cargo test --workspace` (116 passed), `tsc --noEmit` and `vite build` pass.
+- In the running app: hashtags created tags, Markdown paste produced a table
+  and checklist, backup wrote to `~/OneDrive/Jotly Backup`, and restoring a
+  snapshot brought back a deleted note.
+
+## [0.13.0] — 2026-12-03 — Working desktop app (Evernote-style UI)
+
+### Fixed
+- Every Tauri command failed with "state not managed": `main.rs` registered
+  `Arc<AppState>` but commands take `State<AppState>`.
+- IPC argument names now use the camelCase keys Tauri 2 expects; all 85
+  commands were checked against the frontend calls.
+- The app stylesheet was not loaded, and the theme tokens had self-referencing
+  CSS variables.
+- The lock screen appeared on first launch with no passphrase, and any
+  passphrase "unlocked" the library. A salt plus encrypted verifier now reject
+  wrong passphrases. The app lock is opt-in, and auto-lock `0` means never.
+- Missing Tauri capability file (`capabilities/default.json`), so notification
+  permission checks failed.
+- Export failed with "unknown path" when the OS has no Downloads folder; it now
+  falls back to `~/Downloads/Jotly`.
+- New notes didn't focus the title, so keystrokes went to the "New note" button.
+- Onboarding: the step buttons are now labeled Next and Back, and the theme
+  choice is kept.
+
+### Added
+- Tiptap rich editor and toolbar, an Evernote-style sidebar and note list,
+  notebooks and tags with counts, shortcuts, trash (restore, delete forever,
+  empty), a Tasks view, the Home scratch pad, light and dark themes, in-app
+  dialogs and toasts, version history, and export to Markdown, HTML, ENEX, PDF
+  and JSON.
+- Per-note encryption of rich bodies, with an in-app passphrase prompt (set on
+  first use).
+- `custom-protocol` Cargo feature to embed the built UI in the binary.
+- Browser demo mode (localStorage) when run outside Tauri.
+
+### Verified
+- `cargo test --workspace` (113 passed), `tsc --noEmit` and `vite build` pass.
+- The real Tauri app was run under X11. Tested: create and type a note (saved
+  to SQLite), tags, encrypt (no plaintext left in the DB), wrong-passphrase
+  rejection, decrypt, Markdown and ENEX export, trash, restore, empty trash,
+  and the embedded UI with no dev server.
+
 ## [0.12.1] — 2026-12-03 — Launch fixes
 
 ### Fixed (blocking launch)

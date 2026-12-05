@@ -34,9 +34,19 @@ hot reload.
 ```bash
 cd apps/desktop && npm run build                  # writes apps/desktop/dist
 cd ../..
-cargo build -p jotly-desktop                      # embeds dist into the binary
+cargo build -p jotly-desktop --features custom-protocol   # embeds dist into the binary
 ./target/debug/jotly-desktop
 ```
+
+Without `--features custom-protocol`, a plain `cargo build` produces a *dev*
+binary that loads the UI from the Vite dev server at `http://localhost:5173`.
+In that case run `npm run dev` in `apps/desktop` first, or the window stays
+blank. Release builds use the same flag:
+`cargo build -p jotly-desktop --release --features custom-protocol`.
+
+**Option C — UI only, in a browser (demo mode):** `cd apps/desktop && npm run dev`
+and open `http://localhost:5173`. Without the Tauri backend the app uses an
+in-browser demo store (saved to localStorage), which is handy for UI work.
 
 ## What "working" looks like
 
@@ -50,7 +60,7 @@ cargo build -p jotly-desktop                      # embeds dist into the binary
 
 ```bash
 # 1. Unit tests (Rust)
-cargo test --workspace                 # 110 tests
+cargo test --workspace                 # 113 tests
 
 # 2. Design-system contrast (WCAG 2.2 AA)
 node --test packages/ui-tokens/test    # 26 tests

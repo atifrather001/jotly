@@ -75,9 +75,6 @@
   --accent-fg: var(--color-accentFg);
   --ring: var(--color-ring);
   --destructive: var(--color-destructive);
-  --gradient-primary: var(--gradient-primary);
-  --gradient-surface: var(--gradient-surface);
-  --glow: var(--glow);
 }
 
 :root {

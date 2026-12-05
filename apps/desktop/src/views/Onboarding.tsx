@@ -1,6 +1,6 @@
 import { createSignal, Show } from 'solid-js';
 import { useApp } from '../stores/app';
-import { t, setLocale } from '../i18n';
+import { t } from '../i18n';
 
 const ONBOARDED_KEY = 'jotly.onboarded';
 
@@ -29,13 +29,10 @@ export function Onboarding({ app, onDone }: { app: ReturnType<typeof useApp>; on
 
   function applyTheme(choice: 'dark' | 'light' | 'system') {
     setTheme(choice);
-    const root = document.documentElement;
-    if (choice === 'system') {
-      const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      root.classList.toggle('theme-light', !dark);
-    } else {
-      root.classList.toggle('theme-light', choice === 'light');
-    }
+    const resolved = choice === 'system'
+      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      : choice;
+    app.setTheme(resolved); // persists the choice for the rest of the app
   }
 
   async function finish() {
@@ -57,7 +54,7 @@ export function Onboarding({ app, onDone }: { app: ReturnType<typeof useApp>; on
     <div class="flex items-center justify-center h-full" style={{ background: 'var(--gradient-surface)' }}>
       <div class="card" style={{ width: '460px' }}>
         <div class="flex items-center gap-2 mb-4">
-          <div style={{ width: '30px', height: '30px', 'border-radius': '8px', background: 'var(--gradient-primary)' }}></div>
+          <img src="/jotly-logo.png" alt="" width="34" height="34" style={{ 'border-radius': '8px' }} />
           <span style={{ 'font-weight': 700, 'font-size': '20px', 'letter-spacing': '-0.01em' }}>{t('app.name')}</span>
           <span class="badge" style={{ 'margin-left': 'auto' }}>{step() + 1} / 3</span>
         </div>
@@ -89,10 +86,10 @@ export function Onboarding({ app, onDone }: { app: ReturnType<typeof useApp>; on
           <button class="btn btn-sm btn-ghost" onClick={() => { markOnboarded(); onDone(); }}>{t('onboarding.skip')}</button>
           <div class="flex gap-2">
             <Show when={step() > 0}>
-              <button class="btn btn-sm btn-ghost" onClick={() => setStep(step() - 1)}>{t('action.cancel')}</button>
+              <button class="btn btn-sm btn-ghost" onClick={() => setStep(step() - 1)}>{t('action.back')}</button>
             </Show>
             <Show when={step() < 2}>
-              <button class="btn btn-sm btn-primary" onClick={() => setStep(step() + 1)}>{t('action.save')}</button>
+              <button class="btn btn-sm btn-primary" onClick={() => setStep(step() + 1)}>{t('action.next')}</button>
             </Show>
             <Show when={step() === 2}>
               <button class="btn btn-sm btn-primary" disabled={busy()} onClick={finish}>{t('onboarding.finish')}</button>
@@ -116,6 +113,11 @@ export const SHORTCUTS: [string, string][] = [
   ['⌘F / Ctrl+F', 'Find in note'],
   ['?', 'Keyboard shortcuts'],
   ['Esc', 'Close dialog'],
-  ['⌥⌘J / Ctrl+Alt+J', 'Quick capture'],
+  ['⇧⌘N / Ctrl+Shift+N', 'New note from template'],
+  ['Enter / Shift+Enter', 'Next / previous match (in Find)'],
+  ['⌘-click / Ctrl-click', 'Select several notes'],
+  ['Shift-click', 'Select a range of notes'],
+  ['⌘A / Ctrl+A (in note list)', 'Select all notes'],
+  ['Delete (in note list)', 'Move selected notes to trash'],
   ['⌘1…9 / Ctrl+1…9', 'Switch notebook'],
 ];

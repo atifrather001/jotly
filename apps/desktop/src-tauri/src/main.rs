@@ -1,24 +1,39 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tracing::info;
 
 mod app_state;
 mod clipper;
+mod cloud_backup;
 mod commands;
+mod folder_sync;
 mod reminders;
 
 use app_state::AppState;
 
 fn main() {
-    tauri::Builder::<tauri::Wry>::default()
+    let builder = tauri::Builder::<tauri::Wry>::default();
+    // macOS only: Windows and Linux keep their windows free of a menu bar.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(app_menu);
+    builder
         .plugin(tauri_plugin_log::Builder::default().build())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "about" {
+                // Show Jotly's own About window instead of the plain macOS panel.
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+                let _ = app.emit("open-about", ());
+            }
+        })
         .setup(|app| {
             info!("Jotly desktop starting");
             let state = AppState::new()?;
@@ -34,39 +49,63 @@ fn main() {
             // Reminder scheduler (fires with the main window closed).
             reminders::spawn(db_path.clone(), app.handle().clone());
 
-            // Loopback web-clipper channel (127.0.0.1, OS-assigned port).
-            let token = uuid::Uuid::now_v7().to_string().replace('-', "");
-            match clipper::start(db_path.clone(), data_dir.join("blobs-root"), token.clone()) {
+            // Automatic backup to a cloud-synced folder (OneDrive, iCloud, Drive, Dropbox).
+            cloud_backup::spawn(data_dir.clone());
+
+            // Shared notebooks: live sync through a cloud-synced folder.
+            match folder_sync::init(&data_dir, &db_path) {
+                Ok(()) => folder_sync::spawn(app.handle().clone()),
+                Err(e) => tracing::warn!("shared notebooks unavailable: {e}"),
+            }
+
+            // Loopback web-clipper channel (127.0.0.1). The port and token are
+            // kept between launches so a paired extension keeps working.
+            let mut clip_cfg = clipper::load_config(&data_dir);
+            match clipper::start(
+                db_path.clone(),
+                data_dir.join("blobs-root"),
+                clip_cfg.token.clone(),
+                clip_cfg.port,
+            ) {
                 Ok(srv) => {
-                    state.set_clipper(srv.addr.port(), token);
+                    clip_cfg.port = srv.addr.port();
+                    if let Err(e) = clipper::save_config(&data_dir, &clip_cfg) {
+                        tracing::warn!("could not save web clipper settings: {e}");
+                    }
+                    state.set_clipper(srv.addr.port(), clip_cfg.token);
                     info!("web clipper loopback on 127.0.0.1:{}", srv.addr.port());
                 }
                 Err(e) => tracing::warn!("web clipper failed to start: {e}"),
             }
 
             state.load_ai_settings();
-            app.manage(Arc::new(state));
+            app.manage(state);
+
+            // Open wide enough for the three panes and a one-line tag row:
+            // about 90% of the screen, up to 1680x1050, centred.
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(Some(mon)) = win.current_monitor() {
+                    let scale = mon.scale_factor();
+                    let size = mon.size().to_logical::<f64>(scale);
+                    let w = (size.width * 0.9).clamp(900.0, 1680.0);
+                    let h = (size.height * 0.88).clamp(600.0, 1050.0);
+                    let _ = win.set_size(tauri::LogicalSize::new(w, h));
+                    let _ = win.center();
+                }
+            }
 
             // System tray / menu-bar agent.
             let new_note = MenuItem::with_id(app, "new_note", "New note", true, None::<&str>)?;
             let new_task = MenuItem::with_id(app, "new_task", "New task", true, None::<&str>)?;
-            let capture = MenuItem::with_id(app, "capture", "Quick capture", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Jotly", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&new_note, &new_task, &capture, &quit])?;
+            let menu = Menu::with_items(app, &[&new_note, &new_task, &quit])?;
 
             let _tray = TrayIconBuilder::with_id("jotly-tray")
                 .icon(app.default_window_icon().unwrap().clone())
-                .icon_as_template(true)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "quit" => app.exit(0),
-                    "capture" => {
-                        if let Some(win) = app.get_webview_window("capture") {
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
-                    }
                     _ => {
                         // Show the main window for other actions.
                         if let Some(win) = app.get_webview_window("main") {
@@ -106,6 +145,12 @@ fn main() {
             commands::search_notes,
             commands::get_note_tags,
             commands::get_note_backlinks,
+            commands::get_note_content,
+            commands::purge_note,
+            commands::empty_trash,
+            commands::list_note_tag_pairs,
+            commands::export_note_cmd,
+            commands::export_library_cmd,
             // saved searches / structured search
             commands::list_saved_searches,
             commands::create_saved_search,
@@ -133,6 +178,7 @@ fn main() {
             commands::list_templates,
             commands::save_note_as_template,
             commands::render_template,
+            commands::delete_template,
             // links
             commands::sync_note_links,
             // version history
@@ -151,6 +197,23 @@ fn main() {
             commands::unlock_library,
             commands::lock_library,
             commands::is_locked,
+            commands::set_app_lock,
+            commands::app_info,
+            commands::open_project_url,
+            commands::third_party_licenses,
+            commands::get_cloud_backup,
+            commands::set_cloud_backup,
+            commands::run_cloud_backup,
+            commands::detect_cloud_folders,
+            commands::list_cloud_snapshots,
+            commands::restore_cloud_snapshot,
+            commands::cloud_backup_status,
+            folder_sync::folder_sync_status,
+            folder_sync::folder_sync_share,
+            folder_sync::folder_sync_open,
+            folder_sync::folder_sync_stop,
+            folder_sync::folder_sync_discover,
+            folder_sync::folder_sync_now,
             commands::touch_activity,
             commands::check_auto_lock,
             commands::set_auto_lock,
@@ -175,6 +238,69 @@ fn main() {
             commands::ai_apply_tags,
             commands::ai_apply_action_items,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Jotly application");
+        .build(tauri::generate_context!())
+        .expect("error while running Jotly application")
+        .run(|app, event| {
+            // Back up to the cloud folder on quit if anything changed, so a long
+            // interval (e.g. every 10 hours) never loses the last session.
+            if let tauri::RunEvent::Exit = event {
+                folder_sync::flush();
+                if let Ok(dir) = app.path().app_data_dir() {
+                    cloud_backup::backup_if_changed(&dir);
+                }
+            }
+        });
+}
+
+/// The window menu. On macOS the stock "About Jotly" item opens a bare system
+/// panel, so it is replaced by an item that opens Jotly's own About window.
+#[cfg(target_os = "macos")]
+fn app_menu(handle: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    {
+        use tauri::menu::{PredefinedMenuItem as P, Submenu};
+        let about = MenuItem::with_id(handle, "about", "About Jotly", true, None::<&str>)?;
+        let app_menu = Submenu::with_items(
+            handle,
+            "Jotly",
+            true,
+            &[
+                &about,
+                &P::separator(handle)?,
+                &P::services(handle, None)?,
+                &P::separator(handle)?,
+                &P::hide(handle, None)?,
+                &P::hide_others(handle, None)?,
+                &P::show_all(handle, None)?,
+                &P::separator(handle)?,
+                &P::quit(handle, None)?,
+            ],
+        )?;
+        let edit = Submenu::with_items(
+            handle,
+            "Edit",
+            true,
+            &[
+                &P::undo(handle, None)?,
+                &P::redo(handle, None)?,
+                &P::separator(handle)?,
+                &P::cut(handle, None)?,
+                &P::copy(handle, None)?,
+                &P::paste(handle, None)?,
+                &P::select_all(handle, None)?,
+            ],
+        )?;
+        let view = Submenu::with_items(handle, "View", true, &[&P::fullscreen(handle, None)?])?;
+        let window = Submenu::with_items(
+            handle,
+            "Window",
+            true,
+            &[
+                &P::minimize(handle, None)?,
+                &P::maximize(handle, None)?,
+                &P::separator(handle)?,
+                &P::close_window(handle, None)?,
+            ],
+        )?;
+        Menu::with_items(handle, &[&app_menu, &edit, &view, &window])
+    }
 }

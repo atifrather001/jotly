@@ -11,6 +11,8 @@
   "action.newTask": "New task",
   "action.newNotebook": "New notebook",
   "action.save": "Save",
+  "action.next": "Next",
+  "action.back": "Back",
   "action.cancel": "Cancel",
   "action.delete": "Delete",
   "action.restore": "Restore",

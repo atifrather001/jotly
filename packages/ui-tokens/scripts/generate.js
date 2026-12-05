@@ -109,9 +109,6 @@ function buildTheme(isDark) {
   lines.push('  --accent-fg: var(--color-accentFg);');
   lines.push('  --ring: var(--color-ring);');
   lines.push('  --destructive: var(--color-destructive);');
-  lines.push('  --gradient-primary: var(--gradient-primary);');
-  lines.push('  --gradient-surface: var(--gradient-surface);');
-  lines.push('  --glow: var(--glow);');
   lines.push('}');
   lines.push('');
 

@@ -1,11 +1,13 @@
 import { createSignal } from 'solid-js';
-import { useApp } from '../stores/app';
+import type { App } from '../stores/app';
+import { errorMessage } from '../lib/api';
 
 /**
  * Lock screen shown when the library is locked. Entering the passphrase
  * derives the session key (Argon2id) in the Rust core.
  */
-export function LockScreen({ app }: { app: ReturnType<typeof useApp> }) {
+export function LockScreen(props: { app: App }) {
+  const app = props.app;
   const [passphrase, setPassphrase] = createSignal('');
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -18,7 +20,7 @@ export function LockScreen({ app }: { app: ReturnType<typeof useApp> }) {
       await app.unlockLibrary(passphrase());
       setPassphrase('');
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -28,7 +30,7 @@ export function LockScreen({ app }: { app: ReturnType<typeof useApp> }) {
     <div class="flex flex-col items-center justify-center h-full" style={{ background: 'var(--bg)' }}>
       <div class="card" style={{ width: '360px' }}>
         <div class="flex items-center gap-2 mb-4">
-          <div style={{ width: '28px', height: '28px', 'border-radius': '6px', background: 'var(--gradient-primary)' }}></div>
+          <img src="/jotly-logo.png" alt="" width="32" height="32" style={{ 'border-radius': '7px' }} />
           <span style={{ 'font-weight': 700, 'font-size': '18px' }}>Jotly</span>
         </div>
         <div class="text-sm text-fg-muted mb-3">Library locked. Enter your passphrase to unlock.</div>

@@ -5,7 +5,7 @@ edition = "2021"
 description = "Jotly storage layer: SQLite schema, migrations, repositories"
 
 [dependencies]
-rusqlite = { version = "0.33", default-features = false, features = ["bundled", "chrono", "serde_json", "uuid"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "chrono", "serde_json", "uuid"] }
 chrono = { version = "0.4", default-features = false, features = ["serde"] }
 uuid = { version = "1.10", default-features = false, features = ["v7", "serde"] }
 serde = { version = "1", features = ["derive"] }

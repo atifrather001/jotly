@@ -1,8 +1,6 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use tauri::Manager;
-
 /// Shared application state owned by Tauri and accessible from commands.
 pub struct AppState {
     pub inner: Mutex<AppStateInner>,
@@ -37,7 +35,10 @@ impl Default for AppStateInner {
     fn default() -> Self {
         Self {
             db_path: None,
-            session: Session { auto_lock_secs: 600, ..Default::default() },
+            session: Session {
+                auto_lock_secs: 600,
+                ..Default::default()
+            },
             presence: jotly_sync::PresenceStore::new(),
             clipper_port: None,
             clipper_token: None,
@@ -48,11 +49,16 @@ impl Default for AppStateInner {
 
 impl AppState {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        Ok(Self { inner: Mutex::new(AppStateInner::default()) })
+        Ok(Self {
+            inner: Mutex::new(AppStateInner::default()),
+        })
     }
 
     /// Initialize the database path from an app data directory path.
-    pub fn init_db_path(&self, app_data_dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn init_db_path(
+        &self,
+        app_data_dir: &std::path::Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut inner = self.inner.lock().unwrap();
         if inner.db_path.is_none() {
             std::fs::create_dir_all(app_data_dir)?;
@@ -64,7 +70,10 @@ impl AppState {
     /// Resolve the database path (must be initialized first).
     pub fn db_path(&self) -> Result<std::path::PathBuf, String> {
         let inner = self.inner.lock().unwrap();
-        inner.db_path.clone().ok_or("database not initialized".to_string())
+        inner
+            .db_path
+            .clone()
+            .ok_or("database not initialized".to_string())
     }
 
     /// Record a user activity timestamp (for auto-lock).
@@ -76,7 +85,7 @@ impl AppState {
     /// If auto-lock is due, clear the key and return true.
     pub fn auto_lock_if_idle(&self) -> bool {
         let mut inner = self.inner.lock().unwrap();
-        if !inner.session.unlocked {
+        if !inner.session.unlocked || inner.session.auto_lock_secs == 0 {
             return false;
         }
         if let Some(last) = inner.session.last_activity {
@@ -90,6 +99,7 @@ impl AppState {
     }
 
     /// Whether the library is unlocked in this session.
+    #[allow(dead_code)]
     pub fn is_unlocked(&self) -> bool {
         self.inner.lock().unwrap().session.unlocked
     }

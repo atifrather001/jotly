@@ -66,11 +66,53 @@ fn enex_roundtrip_1000_notes_preserves_titles_dates_tags() {
     }
 
     // Tags deduped and note/tag links preserved.
-    let distinct_tags: std::collections::HashSet<_> = imported.tags.iter().map(|t| t.name.clone()).collect();
-    assert_eq!(distinct_tags.len(), 5, "expected 5 distinct tags (4 + 'even')");
-    assert_eq!(imported.note_tags.len(), 1000 + (1000 / 3 + 1), "note_tag edges mismatch");
+    let distinct_tags: std::collections::HashSet<_> =
+        imported.tags.iter().map(|t| t.name.clone()).collect();
+    assert_eq!(
+        distinct_tags.len(),
+        5,
+        "expected 5 distinct tags (4 + 'even')"
+    );
+    assert_eq!(
+        imported.note_tags.len(),
+        1000 + (1000 / 3 + 1),
+        "note_tag edges mismatch"
+    );
 
     // Body text preserved (checklist/table markers survive as text).
     assert!(imported.notes[0].body_text.contains("checklist"));
     assert!(imported.notes[0].body_text.contains("table"));
+}
+
+#[test]
+fn enex_todos_media_and_resource_bytes() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE en-export SYSTEM "http://xml.evernote.com/pub/evernote-export3.dtd">
+<en-export>
+<note><title>Groceries</title>
+<content><![CDATA[<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE en-note SYSTEM "http://xml.evernote.com/pub/enml2.dtd"><en-note><div><en-todo checked="true"/>Milk</div><div><en-todo checked="false"/>Eggs</div><div><b>Notes</b></div><en-media hash="abc" type="image/png"/></en-note>]]></content>
+<created>20240102T030405Z</created>
+<tag>home</tag>
+<resource><data encoding="base64">aGVsbG8gd29ybGQ=</data><mime>image/png</mime><resource-attributes><file-name>pic.png</file-name></resource-attributes></resource>
+</note>
+</en-export>"#;
+    let r = import_enex(xml).unwrap();
+    let html = String::from_utf8(r.notes[0].body_ydoc.clone()).unwrap();
+    assert!(
+        !html.contains("en-note") && !html.contains("<?xml"),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<li data-type="taskItem" data-checked="true"><p>Milk</p></li>"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<li data-type="taskItem" data-checked="false"><p>Eggs</p></li>"#),
+        "{html}"
+    );
+    assert!(html.contains("[Attachment: image/png]"), "{html}");
+    assert_eq!(r.attachments.len(), 1);
+    assert_eq!(r.attachment_bytes[0], b"hello world");
+    assert_eq!(r.attachments[0].size, 11);
+    assert_eq!(r.attachments[0].filename, "pic.png");
 }

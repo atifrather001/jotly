@@ -130,7 +130,11 @@ mod tests {
         let now = DateTime::parse_from_rfc3339("2026-12-03T09:30:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        let out = render_utc("# {{title}}\n\nDate: {{date}} {{time}}\n{{cursor}}", "My note", now);
+        let out = render_utc(
+            "# {{title}}\n\nDate: {{date}} {{time}}\n{{cursor}}",
+            "My note",
+            now,
+        );
         assert!(out.contains("# My note"));
         assert!(out.contains("Date: 2026-12-03 09:30"));
         assert!(!out.contains("{{cursor}}"));

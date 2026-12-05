@@ -1,9 +1,9 @@
 //! Phase 7 acceptance: 3 clients making random concurrent offline edits
 //! converge to an identical state after exchanging updates.
 
+use jotly_sync::NoteDoc;
 use proptest::prelude::*;
 use uuid::Uuid;
-use jotly_sync::NoteDoc;
 
 #[derive(Debug, Clone)]
 enum Op {
@@ -81,8 +81,8 @@ proptest! {
 #[test]
 fn explicit_three_client_scenario_converges() {
     let mut a = NoteDoc::new();
-    let mut b = NoteDoc::new();
-    let mut c = NoteDoc::new();
+    let b = NoteDoc::new();
+    let c = NoteDoc::new();
     // Baseline shared content.
     a.append("base ");
     let mut docs = [a, b, c];

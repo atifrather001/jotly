@@ -36,6 +36,9 @@ status: what is verified, what is scaffolded, and what remains.
 | Encryption + lock | ✅ per-note AEAD, library lock, auto-lock |
 | Sharing roles + comments | ✅ view/comment/edit, threaded comments |
 | Tasks + repeat + reminders | ✅ RRULE, OS notifications |
+| #hashtags become tags | ✅ editor decoration + tag sync in `NoteEditor.tsx` |
+| Markdown paste + .md file/folder import | ✅ `lib/markdown.ts`, Settings → Import |
+| Backup to a cloud-synced folder + restore | ✅ `cloud_backup.rs`, Settings → Cloud backup |
 | Templates | ✅ 20 built-in + user templates |
 | Quick capture window | ✅ separate `capture` window + global shortcut |
 | Bulk actions / multi-select | ✅ list selection + batch move/delete |
@@ -82,9 +85,16 @@ All items in `docs/security.md` are checked, including:
    default build uses plaintext SQLite with per-note encryption available.
 4. **Postgres/S3** store is production-configured in `docker-compose.yml`; the
    in-process `MemoryStore` is what CI exercises hermetically.
-5. **TipTap/ProseMirror** editor: the app ships a contentEditable editor with
-   Markdown shortcuts and a Yjs document model; the full ProseMirror binding is
-   scaffolded in `packages/editor` for the next milestone.
+5. **Editor**: the desktop app uses a Tiptap v3 (ProseMirror) rich-text editor
+   with headings, lists, checklists, tables, links, highlights, images and
+   alignment. Note bodies are stored as sanitized HTML in `body_ydoc` (plus a
+   plain-text copy for search). Live Yjs collaboration on that document is not
+   wired into the editor yet.
+8. **Library lock**: the passphrase is set the first time you encrypt a note
+   (or from Settings). A verifier file rejects wrong passphrases. The optional
+   app lock (startup and inactivity) hides the UI but does not encrypt the
+   database; only notes you encrypt are protected at rest. Encrypting a note
+   deletes its earlier plaintext version snapshots.
 6. **Touch ID / Windows Hello** unlock is wired through the entitlements and the
    keychain abstraction; the biometric prompt is a packaging-phase integration.
 7. **Bench numbers** depend on CI hardware and are not reproducible in this
@@ -93,7 +103,7 @@ All items in `docs/security.md` are checked, including:
 ## Verification commands
 
 ```bash
-cargo test --workspace                 # 110 tests
+cargo test --workspace                 # 116 tests
 node --test packages/ui-tokens/test    # 26 contrast tests (WCAG AA)
 node --test apps/clipper/test          # 28 extractor + queue tests
 cargo build --workspace

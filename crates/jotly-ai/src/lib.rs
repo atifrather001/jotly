@@ -90,7 +90,11 @@ pub struct NoteContext {
 
 impl From<&jotly_core::Note> for NoteContext {
     fn from(n: &jotly_core::Note) -> Self {
-        Self { title: n.title.clone(), body: n.body_text.clone(), encrypted: n.encrypted }
+        Self {
+            title: n.title.clone(),
+            body: n.body_text.clone(),
+            encrypted: n.encrypted,
+        }
     }
 }
 
@@ -119,7 +123,10 @@ pub fn check_sendable(
     }
     let size = ctx.title.len() + ctx.body.len();
     if size > settings.max_context_bytes {
-        return Err(AiError::ContextTooLarge { size, limit: settings.max_context_bytes });
+        return Err(AiError::ContextTooLarge {
+            size,
+            limit: settings.max_context_bytes,
+        });
     }
     Ok(())
 }
@@ -165,14 +172,24 @@ pub fn build_prompt(
             body,
         ),
     };
-    Ok(BuiltPrompt { system, user, feature: feature.key().to_string() })
+    Ok(BuiltPrompt {
+        system,
+        user,
+        feature: feature.key().to_string(),
+    })
 }
 
 /// Parse a tag-suggestion response into a clean, deduplicated list.
 pub fn parse_tags(response: &str) -> Vec<String> {
     response
-        .split(|c| c == ',' || c == '\n' || c == ';')
-        .map(|t| t.trim().trim_start_matches("- ").trim_start_matches('#').trim().to_lowercase())
+        .split([',', '\n', ';'])
+        .map(|t| {
+            t.trim()
+                .trim_start_matches("- ")
+                .trim_start_matches('#')
+                .trim()
+                .to_lowercase()
+        })
         .filter(|t| !t.is_empty() && t.len() <= 32)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -183,7 +200,13 @@ pub fn parse_tags(response: &str) -> Vec<String> {
 pub fn parse_action_items(response: &str) -> Vec<String> {
     response
         .lines()
-        .map(|l| l.trim().trim_start_matches("- ").trim_start_matches("* ").trim().to_string())
+        .map(|l| {
+            l.trim()
+                .trim_start_matches("- ")
+                .trim_start_matches("* ")
+                .trim()
+                .to_string()
+        })
         .filter(|l| !l.is_empty())
         .collect()
 }
@@ -229,9 +252,16 @@ mod tests {
     }
 
     fn enabled_settings() -> AiSettings {
-        let mut s = AiSettings::default();
-        s.enabled = true;
-        for f in [AiFeature::Summarize, AiFeature::ExtractActionItems, AiFeature::SuggestTags, AiFeature::AskNotes] {
+        let mut s = AiSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        for f in [
+            AiFeature::Summarize,
+            AiFeature::ExtractActionItems,
+            AiFeature::SuggestTags,
+            AiFeature::AskNotes,
+        ] {
             s.features.insert(f.key().to_string(), true);
         }
         s
@@ -242,13 +272,18 @@ mod tests {
         let s = AiSettings::default();
         assert!(!s.enabled);
         let ctx = NoteContext::from(&note("hello", false));
-        assert!(matches!(check_sendable(&s, AiFeature::Summarize, &ctx), Err(AiError::Disabled)));
+        assert!(matches!(
+            check_sendable(&s, AiFeature::Summarize, &ctx),
+            Err(AiError::Disabled)
+        ));
     }
 
     #[test]
     fn each_feature_is_individually_opt_in() {
-        let mut s = AiSettings::default();
-        s.enabled = true;
+        let mut s = AiSettings {
+            enabled: true,
+            ..Default::default()
+        };
         s.features.insert("summarize".into(), true);
         let ctx = NoteContext::from(&note("hello", false));
         assert!(check_sendable(&s, AiFeature::Summarize, &ctx).is_ok());
@@ -262,7 +297,10 @@ mod tests {
     fn encrypted_notes_are_never_sent() {
         let s = enabled_settings();
         let ctx = NoteContext::from(&note("secret", true));
-        assert!(matches!(check_sendable(&s, AiFeature::Summarize, &ctx), Err(AiError::EncryptedNote)));
+        assert!(matches!(
+            check_sendable(&s, AiFeature::Summarize, &ctx),
+            Err(AiError::EncryptedNote)
+        ));
         assert!(build_prompt(&s, AiFeature::Summarize, &ctx).is_err());
     }
 
@@ -304,7 +342,9 @@ mod tests {
 
     #[test]
     fn mock_provider_returns_reply() {
-        let p = MockProvider { reply: "- item one".into() };
+        let p = MockProvider {
+            reply: "- item one".into(),
+        };
         let out = p.complete("sys", "user").unwrap();
         assert_eq!(out, "- item one");
         assert_eq!(parse_action_items(&out), vec!["item one"]);

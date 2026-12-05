@@ -66,7 +66,11 @@ impl SyncClient {
         let before = self.doc.state_vector();
         self.doc.append(s);
         let update = self.doc.encode_update_from(&before)?;
-        self.pending.push(PendingUpdate { note_id: self.note_id, bytes: update, attempts: 0 });
+        self.pending.push(PendingUpdate {
+            note_id: self.note_id,
+            bytes: update,
+            attempts: 0,
+        });
         Ok(())
     }
 
@@ -154,7 +158,11 @@ pub struct MemoryTransport {
 
 impl MemoryTransport {
     pub fn new() -> Self {
-        Self { stored_sv: Vec::new(), stored_update: Vec::new(), fail_push: false }
+        Self {
+            stored_sv: Vec::new(),
+            stored_update: Vec::new(),
+            fail_push: false,
+        }
     }
 }
 
@@ -166,7 +174,9 @@ impl Transport for MemoryTransport {
         // Merge the update into the stored server doc.
         let mut server = NoteDoc::new();
         if !self.stored_update.is_empty() {
-            server.apply_update(&self.stored_update).map_err(|e| e.to_string())?;
+            server
+                .apply_update(&self.stored_update)
+                .map_err(|e| e.to_string())?;
         }
         server.apply_update(update).map_err(|e| e.to_string())?;
         self.stored_update = server.encode_full_update().map_err(|e| e.to_string())?;
@@ -180,7 +190,8 @@ impl Transport for MemoryTransport {
         }
         let server = {
             let mut s = NoteDoc::new();
-            s.apply_update(&self.stored_update).map_err(|e| e.to_string())?;
+            s.apply_update(&self.stored_update)
+                .map_err(|e| e.to_string())?;
             s
         };
         server.encode_update_from(since).map_err(|e| e.to_string())
