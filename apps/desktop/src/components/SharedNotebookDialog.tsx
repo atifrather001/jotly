@@ -190,10 +190,18 @@ export function SharedNotebookDialog(props: { app: App }) {
             </Show>
 
             <Show when={req()?.mode === 'open'}>
-              <Show when={!found.loading} fallback={<div class="text-sm text-fg-muted">Looking in your cloud folders…</div>}>
+              <Show when={!found.loading} fallback={<div class="text-sm text-fg-muted">Looking in your cloud folders… (up to 15 seconds)</div>}>
+                <Show when={found()?.incomplete}>
+                  <div class="text-sm">
+                    Jotly stopped looking before it was done: the cloud service (on a Mac usually OneDrive or Google Drive) was still listing your folders. Wait a minute and
+                    click <strong>Look again</strong>, or type the notebook's folder below, for example{' '}
+                    <code>~/Library/CloudStorage/OneDrive-Personal/Jotly/&lt;notebook name&gt;</code>.
+                  </div>
+                </Show>
                 <Show
                   when={list().length > 0}
                   fallback={
+                    <Show when={!found()?.incomplete}>
                     <div class="card flex flex-col gap-2" style={{ padding: '12px 14px' }}>
                       <div class="text-sm" style={{ 'font-weight': 600 }}>No shared notebooks yet</div>
                       <div class="text-sm">
@@ -213,6 +221,7 @@ export function SharedNotebookDialog(props: { app: App }) {
                         </div>
                       </Show>
                     </div>
+                    </Show>
                   }
                 >
                   <div class="text-sm">Shared notebooks found in this computer's cloud folders:</div>
@@ -247,7 +256,7 @@ export function SharedNotebookDialog(props: { app: App }) {
               <div class="text-caption text-fg-muted">Or type or paste a folder: the notebook's folder, or the cloud folder that holds it.</div>
               <div class="flex gap-2">
                 <input class="input flex-1" placeholder="e.g. ~/Library/CloudStorage/OneDrive-Personal" value={path()} onInput={(e) => setPath(e.currentTarget.value)} />
-                <button class="btn btn-sm btn-ghost" disabled={busy() || !path().trim()} onClick={() => open(path())}>Open folder</button>
+                <button class="btn btn-sm btn-ghost" disabled={busy() || !path().trim()} onClick={() => open(path())}>{busy() ? 'Opening…' : 'Open folder'}</button>
                 <button class="btn btn-sm btn-ghost" onClick={() => { if (lookIn() === path()) void refetch(); else setLookIn(path()); }}>Look again</button>
               </div>
             </Show>

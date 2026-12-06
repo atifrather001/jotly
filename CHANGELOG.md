@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.22.0] — 2026-12-06 — Open shared notebook on Mac
+
+### Fixed
+- macOS: "Open a shared notebook" no longer stays on "Looking in your cloud
+  folders…" forever. On a Mac, OneDrive and Google Drive may fetch each
+  folder's listing from the internet the first time Jotly reads it, so
+  searching a whole drive could take many minutes. Jotly now checks each cloud
+  folder's `Jotly` folder first (where shared notebooks live), stops looking
+  after about 12 seconds, shows what it found, and says when it stopped early.
+- macOS: "Open folder" with a typed path no longer waits for that search to
+  finish first.
+
 ## [0.21.0] — 2026-12-06 — Cloud folder hang on Mac
 
 ### Fixed

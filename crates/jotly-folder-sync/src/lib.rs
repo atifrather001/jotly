@@ -226,11 +226,18 @@ pub struct SearchedFolder {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Discovery {
     pub found: Vec<FoundNotebook>,
     pub searched: Vec<SearchedFolder>,
+    /// The search stopped before it had looked everywhere (it ran out of
+    /// time, usually because a cloud service was slow to list a folder).
+    pub incomplete: bool,
 }
+
+/// Set on a searched folder until reading it finishes, so a search that gives
+/// up while the cloud service is still listing that folder says so.
+pub const STILL_READING: &str = "Still waiting for the cloud service to list this folder. On a Mac, OneDrive and Google Drive can take a while the first time. Wait a minute and click Look again, or type the notebook's folder (for example ~/Library/CloudStorage/OneDrive-Personal/Jotly/<notebook name>).";
 
 /// Clean up a path typed or pasted by a person: surrounding quotes (macOS
 /// "Copy as Pathname" and Terminal add them), `\ ` escapes, `file://` URLs,
@@ -302,13 +309,24 @@ fn explain_io(path: &Path, e: &std::io::Error) -> String {
 /// Shared notebook folders at or below `root`, at most `depth` levels down.
 /// Hidden folders and notebook internals are skipped; the walk is capped so a
 /// huge cloud drive stays quick.
-fn find_notebooks(root: &Path, depth: usize) -> Vec<PathBuf> {
+///
+/// Stops at `deadline`: on macOS, OneDrive and Google Drive (File Provider)
+/// may fetch each folder's listing from the network the first time it is
+/// read, so walking a large drive can take many minutes. The second value is
+/// false when the walk stopped early.
+fn find_notebooks(
+    root: &Path,
+    depth: usize,
+    deadline: Option<std::time::Instant>,
+) -> (Vec<PathBuf>, bool) {
     let mut out = Vec::new();
     let mut queue = vec![(root.to_path_buf(), 0usize)];
     let mut visited = 0usize;
+    let mut complete = true;
     while let Some((dir, d)) = queue.pop() {
         visited += 1;
-        if visited > 4000 {
+        if visited > 4000 || deadline.is_some_and(|t| std::time::Instant::now() >= t) {
+            complete = false;
             break;
         }
         if dir.join(MARKER).exists() {
@@ -345,7 +363,115 @@ fn find_notebooks(root: &Path, depth: usize) -> Vec<PathBuf> {
         }
     }
     out.sort();
+    (out, complete)
+}
+
+/// Notebook folders directly in `<root>/Jotly/`, where sharing puts them.
+/// Cheap (two folder listings), so it runs before the deeper walk.
+fn quick_notebooks(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if root.join(MARKER).exists() {
+        out.push(root.to_path_buf());
+        return out;
+    }
+    for base in [root.join(APP_DIR), root.to_path_buf()] {
+        if base.join(MARKER).exists() {
+            out.push(base.clone());
+            continue;
+        }
+        if let Ok(rd) = std::fs::read_dir(&base) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.join(MARKER).exists() {
+                    out.push(p);
+                }
+            }
+        }
+    }
     out
+}
+
+fn found_notebook(dir: &Path, linked: &[Uuid]) -> Option<FoundNotebook> {
+    let m = read_marker(dir)?;
+    let devices = std::fs::read_dir(dir.join("devices"))
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let s = std::fs::read_to_string(e.path().join("device.json")).ok()?;
+                    serde_json::from_str::<DeviceFile>(&s).ok().map(|d| d.name)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(FoundNotebook {
+        folder: dir.display().to_string(),
+        notebook_id: m.notebook_id.to_string(),
+        name: m.name,
+        devices,
+        linked: linked.contains(&m.notebook_id),
+    })
+}
+
+/// Shared notebooks in the given cloud folders, searched a few levels deep
+/// (`OneDrive/Jotly/Work`, but also `OneDrive/Documents/Jotly/Work`).
+/// `roots` are (label, path). Each root is reported, with the reason when it
+/// can't be read (on macOS, for example, file access not allowed).
+///
+/// Results go into `out` as they are found, so a caller that stops waiting
+/// (a single folder listing can block for a long time on macOS) still has
+/// what was found so far. First every root's `Jotly` folder is checked, then
+/// the roots are walked deeper until `deadline`.
+pub fn discover_into(
+    roots: &[(String, PathBuf)],
+    linked: &[Uuid],
+    deadline: std::time::Instant,
+    out: &std::sync::Mutex<Discovery>,
+) {
+    let lock = || out.lock().unwrap_or_else(|p| p.into_inner());
+    let add = |dir: &Path| {
+        if lock()
+            .found
+            .iter()
+            .any(|f| f.folder == dir.display().to_string())
+        {
+            return;
+        }
+        if let Some(f) = found_notebook(dir, linked) {
+            let mut d = lock();
+            if !d.found.iter().any(|x| x.folder == f.folder) {
+                d.found.push(f);
+            }
+        }
+    };
+    let mut readable = Vec::new();
+    for (i, (label, root)) in roots.iter().enumerate() {
+        lock().searched.push(SearchedFolder {
+            name: label.clone(),
+            path: root.display().to_string(),
+            error: Some(STILL_READING.into()),
+        });
+        let error = match std::fs::read_dir(root) {
+            Ok(_) => None,
+            Err(e) => Some(explain_io(root, &e)),
+        };
+        if error.is_none() {
+            for dir in quick_notebooks(root) {
+                add(&dir);
+            }
+            readable.push(root);
+        }
+        lock().searched[i].error = error;
+    }
+    for root in readable {
+        let (dirs, complete) = find_notebooks(root, 3, Some(deadline));
+        for dir in dirs {
+            add(&dir);
+        }
+        if !complete {
+            lock().incomplete = true;
+            break;
+        }
+    }
 }
 
 /// What a tick changed in the local library.
@@ -1056,7 +1182,11 @@ impl Engine {
         let folder = if read_marker(folder).is_some() {
             folder
         } else {
-            let mut found = find_notebooks(folder, 3);
+            let mut found = quick_notebooks(folder);
+            if found.is_empty() {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                found = find_notebooks(folder, 3, Some(deadline)).0;
+            }
             match found.len() {
                 0 => return Err(format!(
                     "No shared notebook in {}. A shared notebook is created by sharing a notebook first: on the computer that has your notes, point at the notebook in Jotly's sidebar and click its cloud icon. \
@@ -1243,54 +1373,17 @@ impl Engine {
             .collect()
     }
 
-    /// Shared notebooks in the given cloud folders, searched a few levels deep
-    /// (`OneDrive/Jotly/Work`, but also `OneDrive/Documents/Jotly/Work`).
-    /// `roots` are (label, path). Each root is reported, with the reason when
-    /// it can't be read (on macOS, for example, file access not allowed).
-    pub fn discover(&self, roots: &[(String, PathBuf)]) -> Discovery {
-        let mut found: Vec<FoundNotebook> = Vec::new();
-        let mut searched = Vec::new();
-        for (label, root) in roots {
-            let error = match std::fs::read_dir(root) {
-                Ok(_) => None,
-                Err(e) => Some(explain_io(root, &e)),
-            };
-            if error.is_none() {
-                for dir in find_notebooks(root, 3) {
-                    self.push_found(&dir, &mut found);
-                }
-            }
-            searched.push(SearchedFolder {
-                name: label.clone(),
-                path: root.display().to_string(),
-                error,
-            });
-        }
-        Discovery { found, searched }
+    /// Notebooks this computer already syncs.
+    pub fn linked_notebooks(&self) -> Vec<Uuid> {
+        self.links.iter().map(|l| l.notebook_id).collect()
     }
 
-    fn push_found(&self, dir: &Path, out: &mut Vec<FoundNotebook>) {
-        let Some(m) = read_marker(dir) else { return };
-        if out.iter().any(|f| f.folder == dir.display().to_string()) {
-            return;
-        }
-        let devices = std::fs::read_dir(dir.join("devices"))
-            .map(|rd| {
-                rd.flatten()
-                    .filter_map(|e| {
-                        let s = std::fs::read_to_string(e.path().join("device.json")).ok()?;
-                        serde_json::from_str::<DeviceFile>(&s).ok().map(|d| d.name)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push(FoundNotebook {
-            folder: dir.display().to_string(),
-            notebook_id: m.notebook_id.to_string(),
-            name: m.name,
-            devices,
-            linked: self.links.iter().any(|l| l.notebook_id == m.notebook_id),
-        });
+    /// Shared notebooks in the given cloud folders; see [`discover_into`].
+    pub fn discover(&self, roots: &[(String, PathBuf)]) -> Discovery {
+        let out = std::sync::Mutex::new(Discovery::default());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        discover_into(roots, &self.linked_notebooks(), deadline, &out);
+        out.into_inner().unwrap_or_else(|p| p.into_inner())
     }
 
     fn load_link_state(&mut self, nb: Uuid) -> Result<()> {
