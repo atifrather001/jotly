@@ -62,6 +62,8 @@ export interface SharedDiscovery {
   found: FoundSharedNotebook[];
   /** The cloud folders that were searched, with the reason when one couldn't be read. */
   searched: { name: string; path: string; error: string | null }[];
+  /** The search stopped early because a cloud service was slow to list a folder. */
+  incomplete?: boolean;
 }
 
 export interface SyncReport {

@@ -15,6 +15,8 @@ use tauri::Emitter;
 /// Event sent to the window after a sync pass changed the library.
 pub const EVENT: &str = "folder-sync://changed";
 const INTERVAL: Duration = Duration::from_secs(2);
+/// How long "Open a shared notebook" searches the cloud folders.
+const DISCOVER_BUDGET: Duration = Duration::from_secs(12);
 
 static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
 static KICK: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
@@ -187,17 +189,41 @@ pub async fn folder_sync_discover(extra: Option<String>) -> Result<Discovery, St
 }
 
 fn discover_blocking(extra: Option<String>) -> Result<Discovery, String> {
-    let mut roots: Vec<(String, PathBuf)> = crate::cloud_backup::detect_folders()
-        .into_iter()
-        .map(|f| (f.name, PathBuf::from(f.path)))
-        .collect();
+    // Not holding the engine while searching: a slow cloud folder would
+    // otherwise also hold up "Open folder" and the sync loop.
+    let linked = with(|e| Ok(e.linked_notebooks()))?;
+    let mut roots: Vec<(String, PathBuf)> = Vec::new();
     if let Some(x) = extra.filter(|x| !x.trim().is_empty()) {
-        roots.insert(
-            0,
-            ("Typed folder".into(), jotly_folder_sync::clean_path(&x)),
-        );
+        roots.push(("Typed folder".into(), jotly_folder_sync::clean_path(&x)));
     }
-    with(|e| Ok(e.discover(&roots)))
+    let out = std::sync::Arc::new(Mutex::new(Discovery::default()));
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let worker_out = out.clone();
+    // On macOS a single folder listing in ~/Library/CloudStorage can block
+    // for minutes while OneDrive or Google Drive fetches it, and it can't be
+    // interrupted. Search on a thread and answer with what was found when
+    // time is up; the thread finishes on its own.
+    std::thread::Builder::new()
+        .name("jotly-discover".into())
+        .spawn(move || {
+            roots.extend(
+                crate::cloud_backup::detect_folders()
+                    .into_iter()
+                    .map(|f| (f.name, PathBuf::from(f.path))),
+            );
+            let deadline = std::time::Instant::now() + DISCOVER_BUDGET;
+            jotly_folder_sync::discover_into(&roots, &linked, deadline, &worker_out);
+            let _ = done_tx.send(());
+        })
+        .map_err(|e| e.to_string())?;
+    let finished = done_rx
+        .recv_timeout(DISCOVER_BUDGET + Duration::from_secs(3))
+        .is_ok();
+    let mut d = out.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if !finished {
+        d.incomplete = true;
+    }
+    Ok(d)
 }
 
 #[tauri::command]

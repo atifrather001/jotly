@@ -169,6 +169,19 @@ fn share_and_open_on_second_computer() {
 
     let found = b.eng.discover(&[("OneDrive".into(), cloud.clone())]).found;
     assert_eq!(found.len(), 1);
+    // Out of time before the deep walk (a slow cloud drive on macOS): the
+    // notebook in <cloud>/Jotly is still found, and the search says it stopped.
+    let out = std::sync::Mutex::new(crate::Discovery::default());
+    crate::discover_into(
+        &[("OneDrive".into(), cloud.clone())],
+        &[],
+        std::time::Instant::now(),
+        &out,
+    );
+    let d = out.into_inner().unwrap();
+    assert_eq!(d.found.len(), 1);
+    assert!(d.incomplete);
+    assert!(d.searched[0].error.is_none());
     assert_eq!(found[0].name, "Work");
     let (id, _) = b.eng.join(Path::new(&found[0].folder)).unwrap();
     assert_eq!(id, nb);
