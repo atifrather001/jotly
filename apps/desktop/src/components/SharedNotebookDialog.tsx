@@ -157,6 +157,9 @@ export function SharedNotebookDialog(props: { app: App }) {
                       Jotly creates <code>Jotly/{notebook()?.name ?? 'Notebook'}</code> inside the folder you pick. Edits made at the same time on two computers are merged, and
                       nothing is overwritten.
                     </div>
+                    <Show when={folders.loading}>
+                      <div class="text-sm text-fg-muted">Looking for your cloud folders… If macOS asks whether Jotly may access them, choose Allow.</div>
+                    </Show>
                     <Show when={(folders() ?? []).length > 0}>
                       <div class="flex flex-wrap gap-2">
                         <For each={folders()}>
