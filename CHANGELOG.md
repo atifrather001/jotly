@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.21.0] — 2026-12-06 — Cloud folder hang on Mac
+
+### Fixed
+- macOS: clicking a notebook's cloud icon (share between computers) froze the
+  app. Looking in cloud folders (~/Library/CloudStorage, iCloud Drive) ran on
+  the window's main thread, and on a Mac that can wait on OneDrive / Google
+  Drive / Dropbox or on a macOS privacy prompt. All shared-notebook and cloud
+  backup folder work now runs in the background, so the window stays
+  responsive and shows "Looking for your cloud folders…" meanwhile.
+- macOS: the privacy prompt for cloud folders now says why Jotly asks.
+
 ## [0.19.0] — 2026-12-05 — About window
 
 ### Changed

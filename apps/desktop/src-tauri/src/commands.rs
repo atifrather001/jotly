@@ -2846,7 +2846,7 @@ pub fn get_cloud_backup(
 
 /// Set (or clear, with an empty folder) the cloud backup folder and interval.
 #[tauri::command]
-pub fn set_cloud_backup(
+pub async fn set_cloud_backup(
     state: State<'_, AppState>,
     folder: Option<String>,
     interval_minutes: u64,
@@ -2871,40 +2871,52 @@ pub fn set_cloud_backup(
 }
 
 #[tauri::command]
-pub fn run_cloud_backup(
+pub async fn run_cloud_backup(
     state: State<'_, AppState>,
     force: Option<bool>,
 ) -> Result<crate::cloud_backup::CloudBackupResult, String> {
-    crate::cloud_backup::run(&data_dir(&state)?, force.unwrap_or(false))
+    let dir = data_dir(&state)?;
+    crate::folder_sync::off_main(move || crate::cloud_backup::run(&dir, force.unwrap_or(false)))
+        .await
 }
 
 /// Whether another computer saved newer notes to the backup folder.
 #[tauri::command]
-pub fn cloud_backup_status(
+pub async fn cloud_backup_status(
     state: State<'_, AppState>,
 ) -> Result<crate::cloud_backup::CloudStatus, String> {
-    Ok(crate::cloud_backup::status(&data_dir(&state)?))
+    let dir = data_dir(&state)?;
+    crate::folder_sync::off_main(move || Ok(crate::cloud_backup::status(&dir))).await
 }
 
 #[tauri::command]
-pub fn detect_cloud_folders() -> Vec<crate::cloud_backup::CloudFolder> {
-    crate::cloud_backup::detect_folders()
+pub async fn detect_cloud_folders() -> Result<Vec<crate::cloud_backup::CloudFolder>, String> {
+    // Off the main thread: on macOS, looking in ~/Library/CloudStorage can wait
+    // on File Provider or a privacy prompt, which froze the window.
+    crate::folder_sync::off_main(|| Ok(crate::cloud_backup::detect_folders())).await
 }
 
 #[tauri::command]
-pub fn list_cloud_snapshots(
+pub async fn list_cloud_snapshots(
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::cloud_backup::CloudSnapshot>, String> {
-    Ok(crate::cloud_backup::list_snapshots(&data_dir(&state)?))
+    let dir = data_dir(&state)?;
+    crate::folder_sync::off_main(move || Ok(crate::cloud_backup::list_snapshots(&dir))).await
 }
 
 /// Replace the local library with a snapshot from the backup folder.
 #[tauri::command]
-pub fn restore_cloud_snapshot(state: State<'_, AppState>, path: String) -> Result<(), String> {
+pub async fn restore_cloud_snapshot(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
     let dir = data_dir(&state)?;
-    crate::folder_sync::replacing_library(|| {
-        crate::cloud_backup::restore(&dir, std::path::Path::new(&path))
+    crate::folder_sync::off_main(move || {
+        crate::folder_sync::replacing_library(|| {
+            crate::cloud_backup::restore(&dir, std::path::Path::new(&path))
+        })
     })
+    .await
 }
 
 // ── About ───────────────────────────────────────────────────────────────────

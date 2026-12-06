@@ -10,9 +10,7 @@ use std::time::Duration;
 
 use jotly_folder_sync::{Discovery, Engine, LinkStatus, SyncReport};
 use serde::Serialize;
-use tauri::{Emitter, State};
-
-use crate::app_state::AppState;
+use tauri::Emitter;
 
 /// Event sent to the window after a sync pass changed the library.
 pub const EVENT: &str = "folder-sync://changed";
@@ -49,6 +47,19 @@ pub fn init(data_dir: &Path, db_path: &Path) -> Result<(), String> {
     )?;
     let _ = ENGINE.set(Mutex::new(engine));
     Ok(())
+}
+
+/// Run file work off the main thread. Synchronous Tauri commands run on the
+/// main (UI) thread, and on macOS touching cloud folders can block for a long
+/// time: File Provider (OneDrive, Google Drive, Dropbox in ~/Library/CloudStorage)
+/// and iCloud may fetch from the network or wait on a privacy prompt. Doing
+/// that on the main thread froze the whole window.
+pub async fn off_main<R: Send + 'static>(
+    f: impl FnOnce() -> Result<R, String> + Send + 'static,
+) -> Result<R, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn with<R>(f: impl FnOnce(&mut Engine) -> Result<R, String>) -> Result<R, String> {
@@ -103,8 +114,9 @@ pub fn flush() {
 // ── Commands ──────────────────────────────────────────────────────────────
 
 #[tauri::command]
-pub fn folder_sync_status() -> Result<Vec<LinkStatus>, String> {
-    with(|e| Ok(e.status()))
+pub async fn folder_sync_status() -> Result<Vec<LinkStatus>, String> {
+    // The background sync pass holds the engine while it reads the cloud folder.
+    off_main(|| with(|e| Ok(e.status()))).await
 }
 
 #[derive(Serialize)]
@@ -116,14 +128,22 @@ pub struct Shared {
 
 /// Share a notebook into `<folder>/Jotly/<notebook name>`.
 #[tauri::command]
-pub fn folder_sync_share(
+pub async fn folder_sync_share(
     app: tauri::AppHandle,
+    notebook_id: String,
+    folder: String,
+) -> Result<Shared, String> {
+    off_main(move || share_blocking(&app, notebook_id, folder)).await
+}
+
+fn share_blocking(
+    app: &tauri::AppHandle,
     notebook_id: String,
     folder: String,
 ) -> Result<Shared, String> {
     let id = uuid::Uuid::parse_str(&notebook_id).map_err(|e| e.to_string())?;
     let dir = with(|e| e.link_new(id, Path::new(folder.trim())))?;
-    tick(&app, true);
+    tick(app, true);
     let name = with(|e| {
         Ok(e.status()
             .into_iter()
@@ -140,26 +160,33 @@ pub fn folder_sync_share(
 
 /// Open a shared notebook folder on this computer.
 #[tauri::command]
-pub fn folder_sync_open(app: tauri::AppHandle, folder: String) -> Result<Shared, String> {
-    let (id, name) = with(|e| e.join(Path::new(folder.trim())))?;
-    tick(&app, true);
-    Ok(Shared {
-        notebook_id: id.to_string(),
-        name,
-        folder,
+pub async fn folder_sync_open(app: tauri::AppHandle, folder: String) -> Result<Shared, String> {
+    off_main(move || {
+        let (id, name) = with(|e| e.join(Path::new(folder.trim())))?;
+        tick(&app, true);
+        Ok(Shared {
+            notebook_id: id.to_string(),
+            name,
+            folder,
+        })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn folder_sync_stop(notebook_id: String) -> Result<(), String> {
+pub async fn folder_sync_stop(notebook_id: String) -> Result<(), String> {
     let id = uuid::Uuid::parse_str(&notebook_id).map_err(|e| e.to_string())?;
-    with(|e| e.unlink(id))
+    off_main(move || with(|e| e.unlink(id))).await
 }
 
 /// Shared notebooks in this computer's cloud folders (plus `extra`, a folder
 /// the user typed), and which folders were searched.
 #[tauri::command]
-pub fn folder_sync_discover(extra: Option<String>) -> Result<Discovery, String> {
+pub async fn folder_sync_discover(extra: Option<String>) -> Result<Discovery, String> {
+    off_main(move || discover_blocking(extra)).await
+}
+
+fn discover_blocking(extra: Option<String>) -> Result<Discovery, String> {
     let mut roots: Vec<(String, PathBuf)> = crate::cloud_backup::detect_folders()
         .into_iter()
         .map(|f| (f.name, PathBuf::from(f.path)))
@@ -174,6 +201,6 @@ pub fn folder_sync_discover(extra: Option<String>) -> Result<Discovery, String> 
 }
 
 #[tauri::command]
-pub fn folder_sync_now(app: tauri::AppHandle, _state: State<'_, AppState>) -> SyncReport {
-    tick(&app, true)
+pub async fn folder_sync_now(app: tauri::AppHandle) -> Result<SyncReport, String> {
+    off_main(move || Ok(tick(&app, true))).await
 }

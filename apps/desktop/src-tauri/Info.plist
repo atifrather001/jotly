@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Shown by macOS when Jotly first looks in OneDrive, Google Drive or Dropbox
+       (~/Library/CloudStorage) to share a notebook or back up notes. -->
+  <key>NSFileProviderDomainUsageDescription</key>
+  <string>Jotly looks in your cloud folders (OneDrive, Google Drive, Dropbox) to share notebooks between your computers and to back up your notes.</string>
+</dict>
+</plist>
