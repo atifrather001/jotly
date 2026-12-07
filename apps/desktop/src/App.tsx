@@ -1,6 +1,7 @@
 import { AboutDialog } from './components/About';
 import { TemplatePicker } from './components/TemplatePicker';
 import { SharedNotebookDialog } from './components/SharedNotebookDialog';
+import { ResizeHandle } from './components/ResizeHandle';
 import { Show, Switch, Match, createSignal, onMount, onCleanup } from 'solid-js';
 
 // Views
@@ -104,6 +105,7 @@ export function App() {
         </a>
         <div class="app-shell">
           <Sidebar app={app} />
+          <ResizeHandle cssVar="--sidebar-width" storageKey="jotly.sidebarWidth" min={180} max={480} label="Resize sidebar" />
           <main id="main" class="contents" aria-label="Workspace">
             <Switch>
               <Match when={app.view() === 'home'}>
@@ -113,6 +115,7 @@ export function App() {
                 <div class="note-list">
                   <NoteList app={app} />
                 </div>
+                <ResizeHandle cssVar="--note-list-width" storageKey="jotly.noteListWidth" min={240} max={640} label="Resize note list" />
                 <NoteEditor app={app} />
               </Match>
               <Match when={app.view() === 'tasks'}>

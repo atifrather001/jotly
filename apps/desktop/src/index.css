@@ -567,3 +567,26 @@ kbd {
 .sync-chip-error { color: var(--danger, #c0392b); }
 .sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-muted); opacity: .5; flex: none; }
 .sync-dot.on { background: #2ecc71; opacity: 1; }
+
+/* Resizable panes: drag handle between columns (zero layout width, wide hit area) */
+.resize-handle {
+  position: relative;
+  flex: 0 0 8px;
+  margin: 0 -4px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+.resize-handle:hover::after,
+.resize-handle.dragging::after,
+.resize-handle:focus-visible::after { background: var(--color-accent, #4f7cff); }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
