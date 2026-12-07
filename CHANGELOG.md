@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.23.0] — 2026-12-07 — Resizable sidebar and note list
+
+### Added
+- The left sidebar (Home, Notes, Notebooks, Tags) and the note list can now be
+  resized: drag the line on their right edge. Long notebook names no longer
+  need to be cut off. Widths are remembered across restarts. Double-click the
+  line to go back to the default width; with the line focused, the arrow keys
+  resize it too. Sidebar: 180–480 px. Note list: 240–640 px.
+
 ## [0.22.0] — 2026-12-06 — Open shared notebook on Mac
 
 ### Fixed
