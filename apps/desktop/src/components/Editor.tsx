@@ -18,6 +18,7 @@ import {
   IconLink, IconList, IconListOrdered, IconQuote, IconRedo, IconStrike, IconTable, IconTasks,
   IconUnderline, IconUndo, IconX,
 } from './Icons';
+import { isMac, modKeyName } from '../lib/mail';
 
 export interface EditorProps {
   html: string;
@@ -27,6 +28,8 @@ export interface EditorProps {
   onReady?: (editor: TiptapEditor) => void;
   onBlur?: () => void;
   requestLink?: (current: string) => Promise<string | null>;
+  /** Ctrl/Cmd+click on a link. */
+  onOpenLink?: (href: string) => void;
   onError?: (msg: string) => void;
   header?: JSX.Element;
   footer?: JSX.Element;
@@ -234,7 +237,11 @@ export function RichEditor(props: EditorProps) {
       extensions: [
         StarterKit.configure({
           heading: { levels: [1, 2, 3] },
-          link: { openOnClick: false, autolink: true, HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' } },
+          link: {
+            openOnClick: false,
+            autolink: true,
+            HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank', title: `${modKeyName}+click to open in your browser` },
+          },
         }),
         TaskList,
         TaskItem.configure({ nested: true }),
@@ -262,10 +269,11 @@ export function RichEditor(props: EditorProps) {
         },
         handleDOMEvents: {
           click: (_view, ev) => {
-            // Cmd/Ctrl+click opens links in the system browser
-            const a = (ev.target as HTMLElement).closest('a');
-            if (a && (ev.metaKey || ev.ctrlKey)) {
-              window.open(a.getAttribute('href') ?? '', '_blank', 'noopener');
+            // Cmd+click (Mac) / Ctrl+click (Windows) opens a link outside Jotly, after asking.
+            const a = (ev.target as HTMLElement | null)?.closest?.('a[href]');
+            if (a && (isMac ? ev.metaKey : ev.ctrlKey)) {
+              ev.preventDefault();
+              props.onOpenLink?.(a.getAttribute('href') ?? '');
               return true;
             }
             return false;

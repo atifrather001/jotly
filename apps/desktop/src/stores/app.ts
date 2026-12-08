@@ -3,6 +3,7 @@ import { createStore, reconcile } from 'solid-js/store';
 import { call as invoke, errorMessage, isTauri } from '../lib/api';
 import { markdownToHtml, parseMarkdownFile } from '../lib/markdown';
 import { htmlToText } from '../lib/html';
+import { buildMailto, normalizeLinkHref } from '../lib/mail';
 
 export type View = 'home' | 'notes' | 'tasks' | 'search' | 'trash' | 'settings';
 
@@ -258,6 +259,43 @@ function useApp() {
   async function openProjectUrl(url: string) {
     if (!isTauri()) { window.open(url, '_blank', 'noopener'); return; }
     try { await invoke('open_project_url', { url }); } catch (e) { fail('Could not open link', e); }
+  }
+  /** Open a web or mailto link outside Jotly (default browser / mail app). Returns false on failure. */
+  async function openExternalUrl(url: string): Promise<boolean> {
+    if (!isTauri()) { window.open(url, '_blank', 'noopener'); return true; }
+    try { await invoke('open_external_url', { url }); return true; } catch (e) { fail('Could not open link', e); return false; }
+  }
+  /** Ctrl/Cmd-click on a link in a note: confirm, then open it in the default browser. */
+  async function openNoteLink(href: string) {
+    const url = normalizeLinkHref(href);
+    if (!url) { toast("This link can't be opened from Jotly", 'error'); return; }
+    const mail = url.toLowerCase().startsWith('mailto:');
+    const ok = await confirmAction(mail ? 'Open in your mail app?' : 'Open link in your browser?', {
+      message: mail
+        ? `${url.slice(7)} will open in your email app, outside Jotly.`
+        : `${url} will open in your web browser, outside Jotly. Only continue if you trust this site.`,
+      confirmLabel: 'Open',
+    });
+    if (ok) await openExternalUrl(url);
+  }
+  /** Open the default mail app with a new email holding the note's title and text. */
+  async function emailNote(title: string, text: string) {
+    const { url, truncated } = buildMailto(title, text);
+    if (truncated) {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (e) {
+        fail('Could not copy the note to the clipboard', e);
+        return;
+      }
+    }
+    if (!(await openExternalUrl(url))) return;
+    toast(
+      truncated
+        ? 'This note is long, so the email has a shortened copy. The full text is on your clipboard: paste it into the email.'
+        : 'Opening your email app…',
+      truncated ? 'info' : 'success',
+    );
   }
   async function thirdPartyLicenses(): Promise<string> {
     return isTauri() ? ((await invoke('third_party_licenses')) as string) : 'License list is available in the desktop app.';
@@ -1369,6 +1407,9 @@ function useApp() {
     closeAbout,
     appInfo,
     openProjectUrl,
+    openExternalUrl,
+    openNoteLink,
+    emailNote,
     thirdPartyLicenses,
     getCloudBackup,
     setCloudBackup,
