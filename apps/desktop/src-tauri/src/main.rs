@@ -200,6 +200,7 @@ fn main() {
             commands::set_app_lock,
             commands::app_info,
             commands::open_project_url,
+            commands::open_external_url,
             commands::third_party_licenses,
             commands::get_cloud_backup,
             commands::set_cloud_backup,

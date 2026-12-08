@@ -3003,20 +3003,26 @@ pub fn open_project_url(url: String) -> Result<(), String> {
     {
         return Err("This link can't be opened".into());
     }
+    spawn_system_open(&url)
+}
+
+/// Hand a URL to the operating system (default browser or mail app). No shell
+/// is involved: the URL is passed as a single argument.
+fn spawn_system_open(url: &str) -> Result<(), String> {
     let mut cmd = match std::env::consts::OS {
         "windows" => {
             let mut c = std::process::Command::new("rundll32");
-            c.args(["url.dll,FileProtocolHandler", &url]);
+            c.args(["url.dll,FileProtocolHandler", url]);
             c
         }
         "macos" => {
             let mut c = std::process::Command::new("open");
-            c.arg(&url);
+            c.arg(url);
             c
         }
         _ => {
             let mut c = std::process::Command::new("xdg-open");
-            c.arg(&url);
+            c.arg(url);
             c
         }
     };
@@ -3026,8 +3032,64 @@ pub fn open_project_url(url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Longest URL handed to the OS. Mail apps on Windows cut mailto links at
+/// about 2,000 characters; the UI shortens long note bodies to fit.
+const MAX_EXTERNAL_URL: usize = 32_000;
+
+/// Check a link from a note before it leaves Jotly: only web pages (http/https)
+/// and mail links (mailto) are allowed, never files or custom app schemes.
+pub fn check_external_url(url: &str) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    let scheme_ok = lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("mailto:");
+    if !scheme_ok {
+        return Err("Only web (http/https) and email links can be opened".into());
+    }
+    if url.len() > MAX_EXTERNAL_URL {
+        return Err("This link is too long to open".into());
+    }
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '<' || c == '>')
+    {
+        return Err("This link contains characters that can't be opened".into());
+    }
+    Ok(())
+}
+
+/// Open a link from a note in the default browser, or a mailto link in the
+/// default mail app (used by Ctrl/Cmd-click on links and "Email note").
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    check_external_url(&url)?;
+    spawn_system_open(&url)
+}
+
 /// Third-party license inventory shipped with the app.
 #[tauri::command]
 pub fn third_party_licenses() -> &'static str {
     include_str!("../../../../THIRD_PARTY_LICENSES.md")
+}
+
+#[cfg(test)]
+mod external_url_tests {
+    use super::check_external_url;
+
+    #[test]
+    fn allows_web_and_mail_links() {
+        assert!(check_external_url("https://example.com/a?b=1&c=2").is_ok());
+        assert!(check_external_url("HTTP://example.com").is_ok());
+        assert!(check_external_url("mailto:?subject=Hi&body=Line%201%0D%0ALine%202").is_ok());
+    }
+
+    #[test]
+    fn rejects_other_schemes_and_odd_characters() {
+        assert!(check_external_url("file:///etc/passwd").is_err());
+        assert!(check_external_url("javascript:alert(1)").is_err());
+        assert!(check_external_url("ms-settings:").is_err());
+        assert!(check_external_url("https://example.com/a b").is_err());
+        assert!(check_external_url("https://example.com/\"x").is_err());
+        assert!(check_external_url("https://example.com/\nx").is_err());
+    }
 }

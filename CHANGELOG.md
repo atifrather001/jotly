@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.24.0] — 2026-12-08 — Email a note, open links from notes
+
+### Added
+- Email a note: in a note's "…" menu, choose **Email note…**. Your default
+  email app opens a new message with the note's title as the subject and its
+  text as the body; you pick the recipient and send it from there. No email
+  account setup in Jotly. Mail apps limit how long such a message can be
+  (about 2,000 characters on Windows), so a long note is shortened in the
+  email and its full text is copied to the clipboard to paste in. Formatting
+  and attachments are not included. Not offered for encrypted notes.
+- Open links from a note: hold Ctrl (Windows) or Cmd (Mac) and click a link.
+  Jotly asks first, saying the site will open in your web browser, outside
+  Jotly. Only web (http/https) and email links open; links like `www.x.com`
+  get `https://`. Hovering a link shows the shortcut.
+
 ## [0.23.0] — 2026-12-07 — Resizable sidebar and note list
 
 ### Added

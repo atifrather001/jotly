@@ -14,7 +14,7 @@ import { errorMessage } from '../lib/api';
 import { HASHTAG_RE, extractHashtags, getHashtagMode, hashtagSource, isHashtagName } from '../lib/markdown';
 import { htmlToText } from '../lib/html';
 import {
-  IconBook, IconChevron, IconCloud, IconCopy, IconDownload, IconHistory, IconLock, IconMessage, IconMore,
+  IconBook, IconChevron, IconCloud, IconCopy, IconDownload, IconHistory, IconLock, IconMail, IconMessage, IconMore,
   IconPaperclip, IconShare, IconSparkle, IconStar, IconTag, IconTrash, IconX,
 } from '../components/Icons';
 
@@ -329,6 +329,12 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
     }
   }
 
+  async function doEmail() {
+    await flush();
+    const html = editorInstance ? editorInstance.getHTML() : content()?.html ?? '';
+    await app.emailNote(title() || note()?.title || '', htmlToText(html));
+  }
+
   async function doEncrypt() {
     await flush();
     const ok = await app.confirmAction('Encrypt this note?', {
@@ -502,6 +508,11 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
                 >
                   <IconCopy size={14} /> Save as template
                 </button>
+                <Show when={!encrypted()}>
+                  <button class="menu-item" onClick={() => { close(); void doEmail(); }}>
+                    <IconMail size={14} /> Email note…
+                  </button>
+                </Show>
                 <div class="menu-sep" />
                 <div class="nav-heading" style={{ padding: '4px 10px' }}>Export</div>
                 <button class="menu-item" onClick={() => { close(); doExport('pdf'); }}><IconDownload size={14} /> PDF</button>
@@ -557,6 +568,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
                   schedule();
                 }}
                 requestLink={(cur) => app.promptText('Link', { value: cur, placeholder: 'https://example.com', message: 'Leave empty to remove the link.', confirmLabel: 'Apply' }).then((v) => (v === null && cur ? null : v ?? null))}
+                onOpenLink={(href) => void app.openNoteLink(href)}
                 onError={(m) => app.toast(m, 'error')}
                 onBlur={() => void flush().then(fullHashtagSync)}
                 onReady={(e) => { editorInstance = e; setEditorReady(true); }}
