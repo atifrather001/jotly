@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.25.0] — 2026-12-09 — Email dialog, Settings and About in the corner
+
+### Changed
+- **Email note…** now opens a small window first: type who it goes to
+  (optional, several addresses separated by commas), check the subject, and
+  choose how to send it: **My email app** (the app your computer uses for email
+  links), **Gmail** or **Outlook.com** (both open in your web browser, ready to
+  send, and fit longer notes). Jotly remembers your choice. Before, it always
+  used the computer's email-link app, which on some Macs is set to a browser.
+- Settings (gear) and About (ⓘ) buttons moved to the top-right corner of the
+  window, so they are always in the same place. Settings is no longer in the
+  sidebar. Clicking the Jotly logo still opens About too.
+
+### Build
+- The release workflow can build only the Windows or only the Mac installers
+  when run by hand (`platforms` input), so the Mac installer can be built on a
+  Mac and uploaded to the same release.
+
 ## [0.24.0] — 2026-12-08 — Email a note, open links from notes
 
 ### Added

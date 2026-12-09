@@ -3,7 +3,7 @@ import { createStore, reconcile } from 'solid-js/store';
 import { call as invoke, errorMessage, isTauri } from '../lib/api';
 import { markdownToHtml, parseMarkdownFile } from '../lib/markdown';
 import { htmlToText } from '../lib/html';
-import { buildMailto, normalizeLinkHref } from '../lib/mail';
+import { buildComposeUrl, normalizeLinkHref, type MailProvider } from '../lib/mail';
 
 export type View = 'home' | 'notes' | 'tasks' | 'search' | 'trash' | 'settings';
 
@@ -278,24 +278,40 @@ function useApp() {
     });
     if (ok) await openExternalUrl(url);
   }
-  /** Open the default mail app with a new email holding the note's title and text. */
-  async function emailNote(title: string, text: string) {
-    const { url, truncated } = buildMailto(title, text);
+  // ── Email a note: a dialog asks for recipients and how to send, then a compose link opens. ──
+  const [emailDraft, setEmailDraft] = createSignal<{ title: string; text: string } | null>(null);
+  function openEmailDialog(title: string, text: string) {
+    setEmailDraft({ title, text });
+  }
+  function closeEmailDialog() {
+    setEmailDraft(null);
+  }
+  function mailProvider(): MailProvider {
+    const v = localStorage.getItem('jotly.mailProvider');
+    return v === 'gmail' || v === 'outlook' ? v : 'default';
+  }
+  /** Open a new email holding the note, in the chosen mail app. Returns true when it opened. */
+  async function sendNoteEmail(opts: { provider: MailProvider; to: string[]; subject: string; text: string }) {
+    localStorage.setItem('jotly.mailProvider', opts.provider);
+    const { url, truncated } = buildComposeUrl(opts.provider, opts.to, opts.subject, opts.text);
     if (truncated) {
       try {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(opts.text);
       } catch (e) {
         fail('Could not copy the note to the clipboard', e);
-        return;
+        return false;
       }
     }
-    if (!(await openExternalUrl(url))) return;
+    if (!(await openExternalUrl(url))) return false;
+    const where = opts.provider === 'gmail' ? 'Gmail' : opts.provider === 'outlook' ? 'Outlook' : 'your email app';
     toast(
       truncated
-        ? 'This note is long, so the email has a shortened copy. The full text is on your clipboard: paste it into the email.'
-        : 'Opening your email app…',
+        ? `Opening ${where}. This note is long, so the email has a shortened copy. The full text is on your clipboard: paste it into the email.`
+        : `Opening ${where}…`,
       truncated ? 'info' : 'success',
+      truncated ? { label: 'OK', run: () => {} } : undefined,
     );
+    return true;
   }
   async function thirdPartyLicenses(): Promise<string> {
     return isTauri() ? ((await invoke('third_party_licenses')) as string) : 'License list is available in the desktop app.';
@@ -1409,7 +1425,11 @@ function useApp() {
     openProjectUrl,
     openExternalUrl,
     openNoteLink,
-    emailNote,
+    emailDraft,
+    openEmailDialog,
+    closeEmailDialog,
+    mailProvider,
+    sendNoteEmail,
     thirdPartyLicenses,
     getCloudBackup,
     setCloudBackup,

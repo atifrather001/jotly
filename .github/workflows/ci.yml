@@ -66,7 +66,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # No macOS here: GitHub bills Mac minutes at ~10x and Mac runners are
+        # often unavailable. The Mac build is checked when each release is built.
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - name: Install Tauri system libraries
@@ -86,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -105,9 +107,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            name: jotly-macos
-            bundle: target/release/bundle/dmg/*.dmg
           - os: windows-latest
             name: jotly-windows
             bundle: |

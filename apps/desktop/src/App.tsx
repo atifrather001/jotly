@@ -1,4 +1,5 @@
 import { AboutDialog } from './components/About';
+import { EmailDialog } from './components/EmailDialog';
 import { TemplatePicker } from './components/TemplatePicker';
 import { SharedNotebookDialog } from './components/SharedNotebookDialog';
 import { ResizeHandle } from './components/ResizeHandle';
@@ -18,6 +19,7 @@ import { Onboarding, isOnboarded } from './views/Onboarding';
 import { CommandPalette } from './components/CommandPalette';
 import { Shortcuts } from './components/Shortcuts';
 import { DialogHost, ToastHost } from './components/Overlays';
+import { IconInfo, IconSettings } from './components/Icons';
 import { useApp } from './stores/app';
 import { listen } from '@tauri-apps/api/event';
 import { setLocale } from './i18n';
@@ -132,12 +134,29 @@ export function App() {
               </Match>
             </Switch>
           </main>
+          {/* Settings and About live in the top-right corner of the window. */}
+          <div class="app-corner" role="toolbar" aria-label="App">
+            <button class="icon-btn" title="About Jotly" aria-label="About Jotly" onClick={() => app.openAbout()}>
+              <IconInfo size={18} />
+            </button>
+            <button
+              class="icon-btn"
+              classList={{ active: app.view() === 'settings' }}
+              title="Settings"
+              aria-label="Settings"
+              aria-pressed={app.view() === 'settings'}
+              onClick={() => app.setView('settings')}
+            >
+              <IconSettings size={18} />
+            </button>
+          </div>
           <CommandPalette app={app} />
           <Shortcuts open={shortcutsOpen()} onClose={() => setShortcutsOpen(false)} />
         </div>
         </Show>
       </Show>
       <AboutDialog app={app} />
+      <EmailDialog app={app} />
       <TemplatePicker app={app} />
       <SharedNotebookDialog app={app} />
       <DialogHost app={app} />

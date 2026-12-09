@@ -2,7 +2,7 @@ import { For, Show, createMemo, createSignal } from 'solid-js';
 import type { App, View } from '../stores/app';
 import { isTauri } from '../lib/api';
 import {
-  IconBook, IconChevron, IconCloud, IconEdit, IconHome, IconMoon, IconNote, IconPlus, IconSearch, IconSettings,
+  IconBook, IconChevron, IconCloud, IconEdit, IconHome, IconMoon, IconNote, IconPlus, IconSearch,
   IconStar, IconSun, IconTag, IconTasks, IconTrash, IconX,
 } from '../components/Icons';
 
@@ -284,9 +284,6 @@ export function Sidebar(props: { app: App }) {
         <div class="nav-section">
           <button class="nav-item" classList={{ active: navActive('trash') }} onClick={() => app.setView('trash')}>
             <IconTrash /> <span class="label">Trash</span>
-          </button>
-          <button class="nav-item" classList={{ active: navActive('settings') }} onClick={() => app.setView('settings')}>
-            <IconSettings /> <span class="label">Settings</span>
           </button>
         </div>
       </nav>
