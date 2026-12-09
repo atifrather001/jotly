@@ -332,7 +332,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
   async function doEmail() {
     await flush();
     const html = editorInstance ? editorInstance.getHTML() : content()?.html ?? '';
-    await app.emailNote(title() || note()?.title || '', htmlToText(html));
+    app.openEmailDialog(title() || note()?.title || '', htmlToText(html));
   }
 
   async function doEncrypt() {

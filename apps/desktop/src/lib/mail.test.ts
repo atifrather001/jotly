@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMailto, normalizeLinkHref } from './mail';
+import { buildComposeUrl, buildMailto, normalizeLinkHref, parseRecipients } from './mail';
 
 describe('buildMailto', () => {
   it('encodes subject and body with CRLF line breaks', () => {
@@ -39,5 +39,36 @@ describe('normalizeLinkHref', () => {
     expect(normalizeLinkHref('javascript:alert(1)')).toBeNull();
     expect(normalizeLinkHref('file:///etc/passwd')).toBeNull();
     expect(normalizeLinkHref('#anchor')).toBeNull();
+  });
+});
+
+describe('buildComposeUrl', () => {
+  it('puts recipients in a mailto link', () => {
+    const { url } = buildComposeUrl('default', ['a@b.com', 'c@d.org'], 'Hi', 'x');
+    expect(url).toBe('mailto:a@b.com,c@d.org?subject=Hi&body=x');
+  });
+  it('builds Gmail and Outlook compose links', () => {
+    expect(buildComposeUrl('gmail', ['a@b.com'], 'Hi there', 'x').url).toBe(
+      'https://mail.google.com/mail/?view=cm&fs=1&to=a%40b.com&su=Hi%20there&body=x',
+    );
+    expect(buildComposeUrl('outlook', [], 'Hi', 'x').url).toBe(
+      'https://outlook.live.com/mail/0/deeplink/compose?to=&subject=Hi&body=x',
+    );
+  });
+  it('allows longer bodies for webmail', () => {
+    const body = 'a'.repeat(5000);
+    expect(buildComposeUrl('default', [], 'S', body).truncated).toBe(true);
+    expect(buildComposeUrl('gmail', [], 'S', body).truncated).toBe(false);
+  });
+});
+
+describe('parseRecipients', () => {
+  it('splits on commas, semicolons and spaces', () => {
+    expect(parseRecipients('a@b.com, c@d.org;e@f.io')).toEqual(['a@b.com', 'c@d.org', 'e@f.io']);
+    expect(parseRecipients('  ')).toEqual([]);
+  });
+  it('rejects things that are not addresses', () => {
+    expect(parseRecipients('bob')).toBeNull();
+    expect(parseRecipients('a@b.com, nope')).toBeNull();
   });
 });

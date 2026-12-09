@@ -590,3 +590,27 @@ kbd {
 .resize-handle.dragging::after,
 .resize-handle:focus-visible::after { background: var(--color-accent, #4f7cff); }
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
+
+/* Email note dialog */
+.email-dialog { width: min(480px, 94vw); }
+.field-label { display: block; font-size: var(--fs-ui-default); font-weight: 600; margin: 12px 0 6px; }
+.field-hint { font-size: 12px; color: var(--fg-muted); margin-top: 6px; }
+.field-error { font-size: 12px; color: var(--destructive); margin-top: 6px; }
+.email-providers { display: flex; gap: 8px; flex-wrap: wrap; }
+.email-provider {
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius-input); font-size: var(--fs-ui-default);
+}
+.email-provider.active { border-color: var(--accent-text); }
+.email-provider input { accent-color: var(--accent-text); }
+
+/* Settings + About, top-right corner of the window */
+.app-shell { --corner-space: 84px; }
+.app-corner {
+  position: fixed; top: 8px; right: 12px; z-index: 40; display: flex; gap: 4px;
+  padding: 2px; border-radius: 10px; background: var(--bg);
+}
+.app-corner .icon-btn { width: 32px; height: 32px; }
+.app-corner .icon-btn.active { color: var(--accent-text); background: var(--surface-hover, rgba(255,255,255,.06)); }
+.editor-topbar { padding-right: var(--corner-space); }
+.view-inner { padding-top: 48px; }

@@ -4,6 +4,12 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Which installers to build (the Mac one can also be built on a Mac and uploaded)"
+        type: choice
+        options: [both, windows, mac]
+        default: both
 
 permissions:
   contents: write
@@ -12,12 +18,9 @@ jobs:
   build:
     strategy:
       fail-fast: false
+      # Manual runs can build only Windows or only Mac; tag pushes build both.
       matrix:
-        include:
-          - platform: windows-latest
-            args: ""
-          - platform: macos-latest
-            args: "--target universal-apple-darwin"
+        include: ${{ fromJSON(inputs.platforms == 'windows' && '[{"platform":"windows-latest","args":""}]' || inputs.platforms == 'mac' && '[{"platform":"macos-latest","args":"--target universal-apple-darwin"}]' || '[{"platform":"windows-latest","args":""},{"platform":"macos-latest","args":"--target universal-apple-darwin"}]') }}
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4

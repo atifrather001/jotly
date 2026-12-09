@@ -40,6 +40,7 @@ export const IconEdit = (p: P) => svg(<><path d="M4 20h4L19 9l-4-4L4 16z" /><pat
 export const IconX = (p: P) => svg(<path d="M6 6l12 12M18 6L6 18" />, p);
 export const IconMore = (p: P) => svg(<><circle cx="5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="19" cy="12" r="1.2" /></>, p);
 export const IconLock = (p: P) => svg(<><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 018 0v4" /></>, p);
+export const IconInfo = (p: P) => svg(<><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>, p);
 export const IconMail = (p: P) => svg(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></>, p);
 export const IconHistory = (p: P) => svg(<><path d="M3 12a9 9 0 103-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></>, p);
 export const IconDownload = (p: P) => svg(<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />, p);
