@@ -51,7 +51,7 @@ pub fn builtin_templates() -> Vec<BuiltinTemplate> {
         },
         BuiltinTemplate {
             name: "To-do list",
-            body: "# {{title}}\n\n- [ ] \n- [ ] \n- [ ] \n",
+            body: "# To-do — {{date}}\n\n## Today\n- [ ] {{cursor}}\n- [ ] \n- [ ] \n\n## This week\n- [ ] \n- [ ] \n\n## Later\n- [ ] \n\n## Notes\n",
         },
         BuiltinTemplate {
             name: "Reading notes",
@@ -123,6 +123,18 @@ mod tests {
     #[test]
     fn builtin_count_is_twenty() {
         assert_eq!(builtin_templates().len(), 20);
+    }
+
+    #[test]
+    fn todo_template_has_sections_and_checkboxes() {
+        let t = builtin_templates()
+            .into_iter()
+            .find(|t| t.name == "To-do list")
+            .unwrap();
+        for section in ["## Today", "## This week", "## Later"] {
+            assert!(t.body.contains(section), "missing {section}");
+        }
+        assert!(t.body.matches("- [ ] ").count() >= 6);
     }
 
     #[test]
