@@ -570,6 +570,7 @@ function NoteEditorInner(props: { app: App; noteId: string; aiOn: boolean }) {
                 requestLink={(cur) => app.promptText('Link', { value: cur, placeholder: 'https://example.com', message: 'Leave empty to remove the link.', confirmLabel: 'Apply' }).then((v) => (v === null && cur ? null : v ?? null))}
                 onOpenLink={(href) => void app.openNoteLink(href)}
                 onError={(m) => app.toast(m, 'error')}
+                onNotice={(m) => app.toast(m, 'info')}
                 onBlur={() => void flush().then(fullHashtagSync)}
                 onReady={(e) => { editorInstance = e; setEditorReady(true); }}
                 header={
