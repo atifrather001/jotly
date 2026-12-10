@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.26.0] — 2026-12-10 — Formatting on code text
+
+### Fixed
+- **Bold, italic, highlight and the other text formats now work on inline
+  code** (text shown in the `code` style). Before, clicking B, I or the
+  highlighter on code text did nothing.
+- In a **code block** (the grey box), text can't be formatted. The format
+  buttons now look dimmed there, and clicking one explains that you need to
+  change the block to Normal text first, instead of silently doing nothing.
+
 ## [0.25.0] — 2026-12-09 — Email dialog, Settings and About in the corner
 
 ### Changed

@@ -8,6 +8,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { TaskList } from '@tiptap/extension-task-list';
 import { TaskItem } from '@tiptap/extension-task-item';
 import Highlight from '@tiptap/extension-highlight';
+import Code from '@tiptap/extension-code';
 import Image from '@tiptap/extension-image';
 import TextAlign from '@tiptap/extension-text-align';
 import Typography from '@tiptap/extension-typography';
@@ -31,6 +32,8 @@ export interface EditorProps {
   /** Ctrl/Cmd+click on a link. */
   onOpenLink?: (href: string) => void;
   onError?: (msg: string) => void;
+  /** A short, non-error hint (e.g. why a button did nothing). */
+  onNotice?: (msg: string) => void;
   header?: JSX.Element;
   footer?: JSX.Element;
 }
@@ -237,12 +240,16 @@ export function RichEditor(props: EditorProps) {
       extensions: [
         StarterKit.configure({
           heading: { levels: [1, 2, 3] },
+          code: false, // replaced below so inline code can also be bold, italic, highlighted…
           link: {
             openOnClick: false,
             autolink: true,
             HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank', title: `${modKeyName}+click to open in your browser` },
           },
         }),
+        // Tiptap's inline code excludes every other mark, so B / I / highlight
+        // silently did nothing on code text. Let them combine.
+        Code.extend({ excludes: '' }),
         TaskList,
         TaskItem.configure({ nested: true }),
         Highlight,
@@ -296,6 +303,35 @@ export function RichEditor(props: EditorProps) {
   };
   const chain = () => editor()!.chain().focus();
 
+  /** False when no part of the selection can carry `mark` (e.g. it's all inside a code block). */
+  const markAllowed = (mark: string) => {
+    tick();
+    const ed = editor();
+    const type = ed?.schema.marks[mark];
+    if (!ed || !type) return true;
+    const { from, to, $from } = ed.state.selection;
+    if (from === to) return $from.parent.type.allowsMarkType(type);
+    let ok = false;
+    ed.state.doc.nodesBetween(from, to, (node) => {
+      if (ok) return false;
+      if (node.isTextblock) {
+        if (node.type.allowsMarkType(type)) ok = true;
+        return false;
+      }
+      return true;
+    });
+    return ok;
+  };
+  /** Apply a text format, or say why it can't be applied here. */
+  const format = (mark: string, run: () => void) => () => {
+    if (!markAllowed(mark)) {
+      props.onNotice?.('Code blocks are plain text. To format this text, change the block to Normal text first.');
+      editor()?.commands.focus();
+      return;
+    }
+    run();
+  };
+
   async function setLink() {
     const ed = editor();
     if (!ed) return;
@@ -326,11 +362,11 @@ export function RichEditor(props: EditorProps) {
     reader.readAsDataURL(file);
   }
 
-  const Btn = (p: { label: string; active?: boolean; onClick: () => void; children: JSX.Element; disabled?: boolean }) => (
+  const Btn = (p: { label: string; active?: boolean; onClick: () => void; children: JSX.Element; disabled?: boolean; blocked?: boolean }) => (
     <button
       type="button"
       class="icon-btn"
-      classList={{ active: !!p.active }}
+      classList={{ active: !!p.active, blocked: !!p.blocked }}
       title={p.label}
       aria-label={p.label}
       aria-pressed={p.active ? 'true' : 'false'}
@@ -380,13 +416,13 @@ export function RichEditor(props: EditorProps) {
             <option value="code">Code block</option>
           </select>
           <span class="tb-sep" />
-          <Btn label="Bold (Ctrl+B)" active={is('bold')} onClick={() => chain().toggleBold().run()}><IconBold /></Btn>
-          <Btn label="Italic (Ctrl+I)" active={is('italic')} onClick={() => chain().toggleItalic().run()}><IconItalic /></Btn>
-          <Btn label="Underline (Ctrl+U)" active={is('underline')} onClick={() => chain().toggleUnderline().run()}><IconUnderline /></Btn>
-          <Btn label="Strikethrough" active={is('strike')} onClick={() => chain().toggleStrike().run()}><IconStrike /></Btn>
-          <Btn label="Highlight" active={is('highlight')} onClick={() => chain().toggleHighlight().run()}><IconHighlight /></Btn>
-          <Btn label="Inline code" active={is('code')} onClick={() => chain().toggleCode().run()}><IconCode /></Btn>
-          <Btn label="Link" active={is('link')} onClick={setLink}><IconLink /></Btn>
+          <Btn label="Bold (Ctrl+B)" active={is('bold')} blocked={!markAllowed('bold')} onClick={format('bold', () => chain().toggleBold().run())}><IconBold /></Btn>
+          <Btn label="Italic (Ctrl+I)" active={is('italic')} blocked={!markAllowed('italic')} onClick={format('italic', () => chain().toggleItalic().run())}><IconItalic /></Btn>
+          <Btn label="Underline (Ctrl+U)" active={is('underline')} blocked={!markAllowed('underline')} onClick={format('underline', () => chain().toggleUnderline().run())}><IconUnderline /></Btn>
+          <Btn label="Strikethrough" active={is('strike')} blocked={!markAllowed('strike')} onClick={format('strike', () => chain().toggleStrike().run())}><IconStrike /></Btn>
+          <Btn label="Highlight" active={is('highlight')} blocked={!markAllowed('highlight')} onClick={format('highlight', () => chain().toggleHighlight().run())}><IconHighlight /></Btn>
+          <Btn label="Inline code" active={is('code')} blocked={!markAllowed('code')} onClick={format('code', () => chain().toggleCode().run())}><IconCode /></Btn>
+          <Btn label="Link" active={is('link')} blocked={!markAllowed('link')} onClick={format('link', () => void setLink())}><IconLink /></Btn>
           <span class="tb-sep" />
           <Btn label="Bulleted list" active={is('bulletList')} onClick={() => chain().toggleBulletList().run()}><IconList /></Btn>
           <Btn label="Numbered list" active={is('orderedList')} onClick={() => chain().toggleOrderedList().run()}><IconListOrdered /></Btn>
