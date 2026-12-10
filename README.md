@@ -70,8 +70,8 @@ The extension sends each clip to the first of these that works:
    extension, right-click the Jotly icon → **Options**, enter both and click
    **Pair**. You only do this once: the port and code stay the same when Jotly
    restarts. The app listens on `127.0.0.1` only, so nothing is reachable from
-   the network, and it accepts requests only from browser extensions that
-   carry the paired token. After 20 wrong pairing codes it stops accepting
+   the network, and it accepts requests only from browser extensions and
+   apps on this computer that carry the paired token (web pages are refused). After 20 wrong pairing codes it stops accepting
    pairing until Jotly restarts.
 2. **Your Jotly sync server**, if you entered its address and a token in the
    extension's Settings ([self-hosting guide](docs/self-hosting.md)).
@@ -85,6 +85,13 @@ for later launches and shows it in Settings; pair the extension again with
 that port.
 
 More detail for developers is in [`apps/clipper/README.md`](apps/clipper/README.md).
+
+## Save notes from Claude
+
+Jotly works as a connector for **Claude Desktop**: ask Claude "save this to
+Jotly" and the note appears in Jotly, in the notebook you name. Set it up in
+Jotly → **Settings → Claude → Add Jotly to Claude Desktop**, then restart
+Claude Desktop. Step-by-step guide: [docs/user/claude.md](docs/user/claude.md).
 
 ## Status
 

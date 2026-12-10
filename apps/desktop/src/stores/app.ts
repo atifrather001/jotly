@@ -1096,6 +1096,12 @@ function useApp() {
     void import('@tauri-apps/api/event').then(({ listen }) =>
       listen<SyncReport>('folder-sync://changed', (e) => void onRemoteSync(e.payload)),
     );
+    // A note arrived from Claude or the web clipper.
+    void import('@tauri-apps/api/event').then(({ listen }) =>
+      listen('notes-changed', () => {
+        void Promise.all([loadNotebooks(), loadTags(), loadNoteTags(), reloadNotesQuietly()]);
+      }),
+    );
     void loadSharedNotebooks();
     window.setInterval(() => void loadSharedNotebooks(), 20_000);
   }

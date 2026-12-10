@@ -10,11 +10,16 @@ mod clipper;
 mod cloud_backup;
 mod commands;
 mod folder_sync;
+mod mcp;
 mod reminders;
 
 use app_state::AppState;
 
 fn main() {
+    // `Jotly --mcp`: run as Claude Desktop's connector (no window).
+    if mcp::wants_mcp() {
+        std::process::exit(mcp::run());
+    }
     let builder = tauri::Builder::<tauri::Wry>::default();
     // macOS only: Windows and Linux keep their windows free of a menu bar.
     #[cfg(target_os = "macos")]
@@ -66,6 +71,13 @@ fn main() {
                 data_dir.join("blobs-root"),
                 clip_cfg.token.clone(),
                 clip_cfg.port,
+                Some({
+                    // Show notes saved by Claude or the clipper straight away.
+                    let handle = app.handle().clone();
+                    std::sync::Arc::new(move || {
+                        let _ = handle.emit("notes-changed", ());
+                    })
+                }),
             ) {
                 Ok(srv) => {
                     clip_cfg.port = srv.addr.port();
@@ -232,6 +244,8 @@ fn main() {
             commands::set_presence_cmd,
             commands::get_presence_cmd,
             commands::clipper_info,
+            mcp::claude_connector_info,
+            mcp::claude_connector_add,
             // optional AI assistant
             commands::ai_get_settings,
             commands::ai_set_settings,

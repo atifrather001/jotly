@@ -227,6 +227,26 @@ export function SettingsView(props: { app: App }) {
       setClipper({ running: false, port: null, pairing_code: null });
     }
   });
+  type ClaudeInfo = { snippet: string; config_path: string | null; claude_found: boolean; added: boolean; warning: string | null };
+  const [claude, setClaude] = createSignal<ClaudeInfo | null>(null);
+  const [showSnippet, setShowSnippet] = createSignal(false);
+  const loadClaude = async () => {
+    try {
+      setClaude(await call('claude_connector_info'));
+    } catch {
+      setClaude(null);
+    }
+  };
+  onMount(loadClaude);
+  const addToClaude = async () => {
+    try {
+      await call('claude_connector_add');
+      app.toast('Jotly added to Claude Desktop. Quit and reopen Claude Desktop to use it.', 'success');
+      await loadClaude();
+    } catch (e) {
+      app.toast(errorMessage(e), 'error');
+    }
+  };
   const copyText = async (text: string, what: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -514,6 +534,43 @@ export function SettingsView(props: { app: App }) {
           <div class="text-caption text-fg-muted">
             Both stay the same when Jotly restarts. Jotly only accepts clips from browser extensions on this computer; nothing is reachable from the network.
           </div>
+        </Show>
+      </section>
+
+      <section class="card mb-4" aria-label="Claude">
+        <div class="font-medium text-sm mb-2">Claude</div>
+        <Show
+          when={isTauri() && claude()}
+          fallback={<div class="text-sm text-fg-muted">Demo mode: connecting Claude needs the desktop app.</div>}
+        >
+          <div class="text-caption text-fg-muted mb-2">
+            Let Claude save notes to Jotly. After you connect, ask Claude Desktop things like "save this to Jotly in my Work notebook". Jotly needs to be open while Claude saves.
+          </div>
+          <Show when={claude()?.warning}>
+            <div class="text-sm mb-2" style={{ color: 'var(--danger, #c0392b)' }}>{claude()?.warning}</div>
+          </Show>
+          <div class="flex items-center gap-2 text-sm mb-2">
+            <button class="btn btn-sm btn-primary" onClick={addToClaude} disabled={!!claude()?.warning}>
+              {claude()?.added ? 'Connect again' : 'Add Jotly to Claude Desktop'}
+            </button>
+            <span class="text-fg-muted">
+              {claude()?.added
+                ? 'Connected. If Claude doesn\'t show Jotly yet, quit and reopen Claude Desktop.'
+                : claude()?.claude_found
+                  ? 'Then quit and reopen Claude Desktop.'
+                  : "Claude Desktop wasn't found on this computer. You can still add Jotly now and install Claude later."}
+            </span>
+          </div>
+          <button class="btn btn-sm btn-ghost" onClick={() => setShowSnippet(!showSnippet())}>
+            {showSnippet() ? 'Hide manual setup' : 'Manual setup'}
+          </button>
+          <Show when={showSnippet()}>
+            <div class="text-caption text-fg-muted mt-2 mb-1">
+              In Claude Desktop, open Settings, then Developer, then Edit Config, and add this to the file{claude()?.config_path ? ` (${claude()?.config_path})` : ''}:
+            </div>
+            <pre class="text-caption" style={{ 'white-space': 'pre-wrap', 'word-break': 'break-all' }}>{claude()?.snippet}</pre>
+            <button class="btn btn-sm btn-ghost" onClick={() => copyText(claude()?.snippet ?? '', 'Settings')}>Copy</button>
+          </Show>
         </Show>
       </section>
 

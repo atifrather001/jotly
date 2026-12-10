@@ -30,6 +30,7 @@ jotly-folder-sync = { path = "../../../crates/jotly-folder-sync" }
 axum = { version = "0.8" }
 rand = "0.8"
 base64 = { version = "0.22", default-features = false, features = ["std", "alloc"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [features]
 # Embed the built UI (apps/desktop/dist) in the binary instead of loading the

@@ -263,6 +263,8 @@ export async function mockInvoke(cmd: string, a: Record<string, any>): Promise<u
     case 'shared_with_me_cmd': case 'get_presence_cmd': return [];
     case 'set_presence_cmd': return null;
     case 'clipper_info': return { running: false, port: null, pairing_code: null };
+    case 'claude_connector_info': return null;
+    case 'claude_connector_add': return [];
     // ai
     case 'ai_get_settings': return db.ai;
     case 'ai_set_settings': db.ai = a.settings; return done(null);

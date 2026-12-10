@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.28.0] — 2026-12-10 — Save notes from Claude
+
+### Added
+- **Jotly is now a connector for Claude Desktop.** Ask Claude "save this to
+  Jotly" (or "put it in my Work notebook, tagged ideas") and the note appears in
+  Jotly right away, with Claude's headings, lists, tables and links kept. Set it
+  up once in **Settings → Claude → Add Jotly to Claude Desktop**, then quit and
+  reopen Claude Desktop. Claude can add notes and list your notebooks; it can't
+  read, change or delete your notes. Jotly must be open while Claude saves.
+  Guide: `docs/user/claude.md`.
+- Notes saved by the web clipper now also show up in the open window straight
+  away, without switching views.
+
 ## [0.27.0] — 2026-12-10 — Highlight you can see
 
 ### Fixed
