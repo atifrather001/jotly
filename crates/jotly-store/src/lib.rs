@@ -1326,19 +1326,15 @@ impl<'a> TemplateRepo<'a> {
             .map_err(|e| DomainError::Storage(e.to_string()))?;
         Ok(())
     }
-    /// Seed the 20 built-in templates if none are present.
+    /// Seed the built-in templates and keep them current: inserts any that are
+    /// missing (e.g. added in a newer release), refreshes the body of existing
+    /// built-ins when it changed, and removes built-ins no longer shipped.
+    /// User templates are never touched. Returns how many were inserted.
     pub fn seed_builtins(&self) -> DomainResult<usize> {
-        let existing: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM templates WHERE builtin = 1",
-            [],
-            |r| r.get(0),
-        )?;
-        if existing > 0 {
-            return Ok(0);
-        }
         let now = Utc::now();
+        let shipped = jotly_core::template::builtin_templates();
         let mut n = 0;
-        for t in jotly_core::template::builtin_templates() {
+        for t in &shipped {
             // Extract variable names from the body.
             let mut vars = Vec::new();
             for var in ["date", "time", "title", "cursor"] {
@@ -1346,17 +1342,57 @@ impl<'a> TemplateRepo<'a> {
                     vars.push(var.to_string());
                 }
             }
-            let tmpl = jotly_core::Template {
-                id: Uuid::now_v7(),
-                name: t.name.to_string(),
-                body: t.body.to_string(),
-                variables: vars,
-                builtin: true,
-                created: now,
-                updated: now,
-            };
-            self.insert(&tmpl)?;
-            n += 1;
+            let existing: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT body FROM templates WHERE builtin = 1 AND name = ?1",
+                    params![t.name],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match existing {
+                Some(body) if body == t.body => {}
+                Some(_) => {
+                    let vars_json = serde_json::to_string(&vars).unwrap_or_else(|_| "[]".into());
+                    self.conn
+                        .execute(
+                            "UPDATE templates SET body = ?1, variables = ?2, updated = ?3 WHERE builtin = 1 AND name = ?4",
+                            params![t.body, vars_json, now.to_rfc3339(), t.name],
+                        )
+                        .map_err(|e| DomainError::Storage(e.to_string()))?;
+                }
+                None => {
+                    let tmpl = jotly_core::Template {
+                        id: Uuid::now_v7(),
+                        name: t.name.to_string(),
+                        body: t.body.to_string(),
+                        variables: vars,
+                        builtin: true,
+                        created: now,
+                        updated: now,
+                    };
+                    self.insert(&tmpl)?;
+                    n += 1;
+                }
+            }
+        }
+        // Drop built-ins that are no longer shipped.
+        let names: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT name FROM templates WHERE builtin = 1")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for name in names {
+            if !shipped.iter().any(|t| t.name == name) {
+                self.conn
+                    .execute(
+                        "DELETE FROM templates WHERE builtin = 1 AND name = ?1",
+                        params![name],
+                    )
+                    .map_err(|e| DomainError::Storage(e.to_string()))?;
+            }
         }
         Ok(n)
     }
@@ -2176,5 +2212,23 @@ mod tests {
         let rendered = jotly_core::template::render_utc(&meeting.body, "Standup", Utc::now());
         assert!(rendered.contains("# Standup"));
         assert!(!rendered.contains("{{date}}"));
+
+        // An outdated built-in body (from an older release) is refreshed on the
+        // next seed, and user templates are left alone.
+        conn.execute(
+            "UPDATE templates SET body = 'old' WHERE builtin = 1 AND name = 'To-do list'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO templates (id,name,body,variables,builtin,created,updated) VALUES (?1,'Mine','mine','[]',0,?2,?2)",
+            params![Uuid::now_v7().as_bytes(), Utc::now().to_rfc3339()],
+        )
+        .unwrap();
+        assert_eq!(repo.seed_builtins().unwrap(), 0);
+        let list = repo.list().unwrap();
+        let todo = list.iter().find(|t| t.name == "To-do list").unwrap();
+        assert!(todo.body.contains("## Today"));
+        assert!(list.iter().any(|t| t.name == "Mine" && t.body == "mine"));
     }
 }
