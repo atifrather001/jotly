@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.27.0] — 2026-12-10 — Highlight you can see
+
+### Fixed
+- **Highlighted text is now bright yellow with dark text**, like a real
+  highlighter. Before, it was a faint brown tint that was hard to see in the
+  dark theme, especially on bold or code text, so highlighting looked like it
+  did nothing.
+
 ## [0.26.0] — 2026-12-10 — Formatting on code text
 
 ### Fixed

@@ -1,6 +1,6 @@
 {
   "productName": "Jotly by NexaSecureAI",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "identifier": "com.nexasecureai.jotly",
   "build": {
     "frontendDist": "../dist",
