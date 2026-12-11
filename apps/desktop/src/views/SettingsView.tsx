@@ -592,7 +592,7 @@ export function SettingsView(props: { app: App }) {
           </Show>
           <Show when={showSnippet()}>
             <div class="text-caption text-fg-muted mt-2 mb-1">
-              Quit Claude Desktop, then add this to Claude's settings file{(claude()?.config_paths.length ?? 0) > 1 ? 's' : ''}{claude()?.config_paths.length ? `: ${claude()?.config_paths.join(' and ')}` : ''}. On Windows, Claude's own Edit Config button can open a different file than the one Claude reads, so use the path shown here.
+              Quit Claude Desktop, then add this to Claude's settings file{(claude()?.config_paths.length ?? 0) > 1 ? 's' : ''}{claude()?.config_paths.length ? `: ${claude()?.config_paths.join(' and ')}` : ''}. In newer Claude Desktop versions, Settings → Desktop app → Extensions → Edit config opens the file Claude reads, and jotly then shows under Local MCP servers.
             </div>
             <pre class="text-caption" style={{ 'white-space': 'pre-wrap', 'word-break': 'break-all' }}>{claude()?.snippet}</pre>
             <button class="btn btn-sm btn-ghost" onClick={() => copyText(claude()?.snippet ?? '', 'Settings')}>Copy</button>

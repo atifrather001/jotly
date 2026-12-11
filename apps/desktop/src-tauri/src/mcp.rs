@@ -418,7 +418,9 @@ pub fn claude_homes() -> Vec<ClaudeHome> {
         }
     } else if cfg!(windows) {
         if let Some(l) = std::env::var_os("LOCALAPPDATA") {
-            out.extend(msix_homes(&PathBuf::from(l).join("Packages")));
+            let l = PathBuf::from(l);
+            out.extend(claude_data_homes(&l.join("Claude-Data")));
+            out.extend(msix_homes(&l.join("Packages")));
         }
         if let Some(a) = std::env::var_os("APPDATA") {
             let dir = PathBuf::from(a).join("Claude");
@@ -434,6 +436,36 @@ pub fn claude_homes() -> Vec<ClaudeHome> {
             config: dir.join(file),
             logs: dir.join("logs"),
             in_use: dir.is_dir(),
+        });
+    }
+    out
+}
+
+/// Newer Claude Desktop builds on Windows (19.x, Dec 2026) keep everything,
+/// settings and logs included, in `%LOCALAPPDATA%\Claude-Data\<profile>`,
+/// e.g. `Claude-Data\claude_pzs8sxrjxfjjc`. Each profile folder that has the
+/// settings file, or looks like Claude's data folder, is one Claude reads.
+fn claude_data_homes(root: &Path) -> Vec<ClaudeHome> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return out;
+    };
+    let mut dirs: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .filter(|p| {
+            p.join("claude_desktop_config.json").is_file()
+                || p.join("Local Storage").is_dir()
+                || p.join("logs").is_dir()
+        })
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        out.push(ClaudeHome {
+            config: dir.join("claude_desktop_config.json"),
+            logs: dir.join("logs"),
+            in_use: true,
         });
     }
     out
@@ -808,6 +840,33 @@ mod tests {
         let log = std::fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
         assert!(log.contains("save_note ok"), "{log}");
         assert!(!log.contains("Some words"));
+    }
+
+    #[test]
+    fn finds_claude_data_profiles_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let prof = root.join("claude_pzs8sxrjxfjjc");
+        std::fs::create_dir_all(prof.join("logs")).unwrap();
+        std::fs::write(
+            prof.join("claude_desktop_config.json"),
+            r#"{"mcpServers":{"obsidian-vault":{"command":"mcp-server-filesystem"}},"preferences":{"x":1}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("unrelated")).unwrap();
+        let homes = claude_data_homes(root);
+        assert_eq!(homes.len(), 1);
+        assert_eq!(homes[0].config, prof.join("claude_desktop_config.json"));
+        let exe =
+            PathBuf::from(r"C:\Users\a\AppData\Local\Jotly by NexaSecureAI\jotly-desktop.exe");
+        add_to_claude_config(&homes[0].config, &exe).unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(&homes[0].config).unwrap()).unwrap();
+        assert_eq!(
+            v["mcpServers"]["obsidian-vault"]["command"],
+            "mcp-server-filesystem"
+        );
+        assert_eq!(v["preferences"]["x"], 1);
+        assert!(claude_config_has(&homes[0].config, &exe));
     }
 
     #[test]

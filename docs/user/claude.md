@@ -54,8 +54,11 @@ Claude and copy the text it shows. Quit Claude Desktop, open the settings file
 that Jotly names there, paste the `jotly` entry inside `"mcpServers"`, save
 the file and open Claude Desktop again.
 
-On Windows, Claude Desktop from claude.ai/download is a Windows app package,
-and it reads its settings from
+On Windows, newer Claude Desktop versions (19.x and later) read their settings
+from `%LOCALAPPDATA%\Claude-Data\claude_…\claude_desktop_config.json`; Claude's
+**Settings → Desktop app → Extensions → Edit config** opens it, and the jotly
+entry then shows under **Local MCP servers** on that page. Older versions, a
+Windows app package, read theirs from
 `%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming\Claude\claude_desktop_config.json`,
 not from `%APPDATA%\Claude`. Claude's own **Edit Config** button can open the
 other file, so use the path Jotly shows. Jotly's button writes both. The entry looks like this (your path will
