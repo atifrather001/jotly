@@ -6,6 +6,11 @@ Claude to save things straight into Jotly, for example:
 - "Save this summary to Jotly."
 - "Put these meeting notes in my **Work** notebook in Jotly, tagged *meetings*."
 - "Which notebooks do I have in Jotly?"
+- "Save this whole chat to Jotly."
+
+When you ask Claude to save a chat or an answer, it saves the full text, word
+for word. Ask for "a summary" if you want a short version instead. Long chats
+are fine: there is no practical size limit.
 
 Claude writes the note in Markdown, and Jotly turns it into a normal note with
 headings, lists, tables, links and code. The note shows up in Jotly right away.
@@ -45,9 +50,15 @@ notes.
 ## Manual setup
 
 If the button doesn't work for you, click **Manual setup** in Settings →
-Claude and copy the text it shows. In Claude Desktop open **Settings →
-Developer → Edit Config**, paste the `jotly` entry inside `"mcpServers"`, save
-the file and restart Claude Desktop. The entry looks like this (your path will
+Claude and copy the text it shows. Quit Claude Desktop, open the settings file
+that Jotly names there, paste the `jotly` entry inside `"mcpServers"`, save
+the file and open Claude Desktop again.
+
+On Windows, Claude Desktop from claude.ai/download is a Windows app package,
+and it reads its settings from
+`%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming\Claude\claude_desktop_config.json`,
+not from `%APPDATA%\Claude`. Claude's own **Edit Config** button can open the
+other file, so use the path Jotly shows. Jotly's button writes both. The entry looks like this (your path will
 be different; Jotly shows the right one):
 
 ```json
@@ -66,9 +77,12 @@ When Jotly changes Claude's settings file, it keeps the old one next to it as
 
 ## Troubleshooting
 
-- **Claude doesn't list jotly:** quit Claude Desktop fully and reopen it. In
-  Claude Desktop, Settings → Developer shows whether the jotly connector is
-  running and any error.
+- **Claude doesn't list jotly:** in Jotly click **Connect again** in Settings
+  → Claude, then quit Claude Desktop fully and reopen it. Settings → Claude in
+  Jotly shows when Claude last started Jotly, and **Claude's log for Jotly**
+  shows Claude's own error messages, if any.
+- **Claude saved a short summary instead of the whole chat:** ask "save the
+  full chat to Jotly, word for word".
 - **"Jotly isn't open":** open the Jotly app and ask again.
 - **"There is no notebook named …":** Claude tells you the notebooks that
   exist; ask again with one of those names, or ask Claude to make a new

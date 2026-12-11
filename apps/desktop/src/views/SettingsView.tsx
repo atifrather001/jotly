@@ -227,9 +227,19 @@ export function SettingsView(props: { app: App }) {
       setClipper({ running: false, port: null, pairing_code: null });
     }
   });
-  type ClaudeInfo = { snippet: string; config_path: string | null; claude_found: boolean; added: boolean; warning: string | null };
+  type ClaudeInfo = {
+    snippet: string;
+    config_path: string | null;
+    config_paths: string[];
+    claude_found: boolean;
+    added: boolean;
+    warning: string | null;
+    last_used: string | null;
+    claude_log: string | null;
+  };
   const [claude, setClaude] = createSignal<ClaudeInfo | null>(null);
   const [showSnippet, setShowSnippet] = createSignal(false);
+  const [showClaudeLog, setShowClaudeLog] = createSignal(false);
   const loadClaude = async () => {
     try {
       setClaude(await call('claude_connector_info'));
@@ -561,12 +571,28 @@ export function SettingsView(props: { app: App }) {
                   : "Claude Desktop wasn't found on this computer. You can still add Jotly now and install Claude later."}
             </span>
           </div>
+          <Show when={claude()?.added}>
+            <div class="text-caption text-fg-muted mb-2">
+              {claude()?.last_used
+                ? `Last used by Claude: ${claude()?.last_used}`
+                : 'Claude hasn\'t started Jotly yet. Quit Claude Desktop completely (from the menu bar or the tray icon near the clock) and open it again.'}
+            </div>
+          </Show>
           <button class="btn btn-sm btn-ghost" onClick={() => setShowSnippet(!showSnippet())}>
             {showSnippet() ? 'Hide manual setup' : 'Manual setup'}
           </button>
+          <Show when={claude()?.claude_log}>
+            <button class="btn btn-sm btn-ghost" onClick={() => setShowClaudeLog(!showClaudeLog())}>
+              {showClaudeLog() ? 'Hide Claude\'s log' : 'Claude\'s log for Jotly'}
+            </button>
+          </Show>
+          <Show when={showClaudeLog() && claude()?.claude_log}>
+            <pre class="text-caption mt-2" style={{ 'white-space': 'pre-wrap', 'word-break': 'break-all' }}>{claude()?.claude_log}</pre>
+            <button class="btn btn-sm btn-ghost" onClick={() => copyText(claude()?.claude_log ?? '', 'Log')}>Copy</button>
+          </Show>
           <Show when={showSnippet()}>
             <div class="text-caption text-fg-muted mt-2 mb-1">
-              In Claude Desktop, open Settings, then Developer, then Edit Config, and add this to the file{claude()?.config_path ? ` (${claude()?.config_path})` : ''}:
+              Quit Claude Desktop, then add this to Claude's settings file{(claude()?.config_paths.length ?? 0) > 1 ? 's' : ''}{claude()?.config_paths.length ? `: ${claude()?.config_paths.join(' and ')}` : ''}. On Windows, Claude's own Edit Config button can open a different file than the one Claude reads, so use the path shown here.
             </div>
             <pre class="text-caption" style={{ 'white-space': 'pre-wrap', 'word-break': 'break-all' }}>{claude()?.snippet}</pre>
             <button class="btn btn-sm btn-ghost" onClick={() => copyText(claude()?.snippet ?? '', 'Settings')}>Copy</button>

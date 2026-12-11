@@ -53,3 +53,12 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Claude connector smoke test (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        run: |
+          exe=target/release/jotly-desktop.exe
+          [ -f "$exe" ] || exe="target/release/Jotly by NexaSecureAI.exe"
+          ls target/release/*.exe
+          node scripts/mcp-smoke.mjs "$exe"

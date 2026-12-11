@@ -127,6 +127,15 @@ jobs:
         run: |
           npm ci
           npx --yes @tauri-apps/cli@2 build
+      # Start the built app the way Claude Desktop does (`--mcp`, pipes,
+      # a folder with spaces) and check it answers.
+      - name: Claude connector smoke test
+        shell: bash
+        run: |
+          exe=target/release/jotly-desktop.exe
+          [ -f "$exe" ] || exe="target/release/Jotly by NexaSecureAI.exe"
+          ls target/release/*.exe
+          node scripts/mcp-smoke.mjs "$exe"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

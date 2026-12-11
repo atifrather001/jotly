@@ -26,8 +26,12 @@ const LATEST_VERSION: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Jotly is the user's notes app on this computer. \
 Use save_note when the user asks to save, send, keep or jot something to Jotly. \
-Write the note's content in Markdown. If the user names a notebook, pass it; \
-call list_notebooks first if you are unsure of the exact name.";
+Save exactly what the user asks for, in full: when they ask to save this chat, \
+the conversation, your answer or a document, put the whole text in the note \
+word for word (every message, every section, code included), not a summary or \
+an outline. Only shorten or summarize when the user asks for a summary. There \
+is no length limit. Write the note's content in Markdown. If the user names a \
+notebook, pass it; call list_notebooks first if you are unsure of the exact name.";
 
 /// True when the app was started as a connector (`--mcp`).
 pub fn wants_mcp() -> bool {
@@ -151,6 +155,43 @@ fn error_text(status: u16, body: &Value) -> String {
     }
 }
 
+// ── Connector log ─────────────────────────────────────────────────────────
+
+const LOG_FILE: &str = "claude-connector.log";
+
+/// Note what the connector did (never note content), so Settings can show
+/// whether Claude has started Jotly. Kept small.
+fn connector_log(data_dir: &Path, what: &str) {
+    let path = data_dir.join(LOG_FILE);
+    if std::fs::metadata(&path)
+        .map(|m| m.len() > 32 * 1024)
+        .unwrap_or(false)
+    {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(
+            f,
+            "{} {what}",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+        );
+    }
+}
+
+fn last_lines(path: &Path, n: usize) -> Option<String> {
+    let text = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(lines[lines.len().saturating_sub(n)..].join("\n"))
+}
+
 // ── MCP ───────────────────────────────────────────────────────────────────
 
 fn tools() -> Value {
@@ -158,12 +199,12 @@ fn tools() -> Value {
         {
             "name": "save_note",
             "title": "Save a note to Jotly",
-            "description": "Create a new note in the user's Jotly notes app. Use it when the user asks to save, send or keep something in Jotly. The content is Markdown (headings, lists, tables, code, links).",
+            "description": "Create a new note in the user's Jotly notes app. Use it when the user asks to save, send or keep something in Jotly. Put the full text the user asked to save in content, verbatim: for a chat or conversation, include every message in order (for example under 'User' and 'Claude' headings), not a summary. Summarize only if the user asks for a summary. Long notes are fine; there is no length limit. The content is Markdown (headings, lists, tables, code, links).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "The note's title." },
-                    "content": { "type": "string", "description": "The note's body, in Markdown." },
+                    "content": { "type": "string", "description": "The note's full body, in Markdown. The complete text the user asked to save, not a summary of it, unless they asked for a summary." },
                     "notebook": { "type": "string", "description": "Optional. The notebook to put the note in, by name. Leave out to use no notebook." },
                     "create_notebook": { "type": "boolean", "description": "Optional. Make the notebook if none has that name. Only when the user asked for a new notebook." },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional. Tag names; new tags are made." }
@@ -232,10 +273,27 @@ fn call_tool(data_dir: &Path, name: &str, args: &Value) -> (String, bool) {
                         Some(nb) => format!(" in the notebook \"{nb}\""),
                         None => String::new(),
                     };
-                    (format!("Saved \"{shown}\" to Jotly{place}."), false)
+                    let words = content.split_whitespace().count();
+                    let size = if words == 1 {
+                        " (1 word)".to_string()
+                    } else {
+                        format!(" ({words} words)")
+                    };
+                    connector_log(
+                        data_dir,
+                        &format!("save_note ok, {} characters", content.chars().count()),
+                    );
+                    (format!("Saved \"{shown}\" to Jotly{place}{size}."), false)
                 }
-                Ok((status, body)) => (error_text(status, &body), true),
-                Err(e) => (e, true),
+                Ok((status, body)) => {
+                    let e = error_text(status, &body);
+                    connector_log(data_dir, &format!("save_note failed: {e}"));
+                    (e, true)
+                }
+                Err(e) => {
+                    connector_log(data_dir, &format!("save_note failed: {e}"));
+                    (e, true)
+                }
             }
         }
         other => (format!("Unknown tool: {other}"), true),
@@ -286,6 +344,15 @@ pub fn run() -> i32 {
         eprintln!("jotly --mcp: could not find Jotly's data folder");
         return 1;
     };
+    connector_log(
+        &dir,
+        &format!(
+            "started by Claude ({})",
+            std::env::current_exe()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        ),
+    );
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -315,30 +382,88 @@ pub fn run() -> i32 {
 
 // ── Claude Desktop settings ───────────────────────────────────────────────
 
-/// Claude Desktop's settings files on this computer (the first is the usual one).
-pub fn claude_config_paths() -> Vec<PathBuf> {
-    let mut out = Vec::new();
+/// One place Claude Desktop may keep its settings.
+#[derive(Debug, Clone)]
+pub struct ClaudeHome {
+    /// The `claude_desktop_config.json` file.
+    pub config: PathBuf,
+    /// Where Claude Desktop writes its logs (`mcp-server-jotly.log`).
+    pub logs: PathBuf,
+    /// Claude Desktop is installed here (the folder, or the Windows app
+    /// package, exists), so this file is the one it reads.
+    pub in_use: bool,
+}
+
+/// Where Claude Desktop keeps its settings on this computer, the ones it
+/// actually reads first.
+///
+/// On Windows, Claude Desktop installed from claude.ai/download is an MSIX
+/// app package. Windows redirects such an app's `%APPDATA%` into the
+/// package's own folder, `%LOCALAPPDATA%\Packages\<Claude package>\
+/// LocalCache\Roaming\Claude`, and that copy is the one it reads, not
+/// `%APPDATA%\Claude`. The package folder's name varies (`Claude_…`,
+/// `AnthropicPBC.Claude…`, `Anthropic.ClaudeDesktop_…`), so look for any
+/// package with "claude" in its name.
+pub fn claude_homes() -> Vec<ClaudeHome> {
     let file = "claude_desktop_config.json";
+    let mut out = Vec::new();
     if cfg!(target_os = "macos") {
         if let Some(h) = home() {
-            out.push(h.join("Library/Application Support/Claude").join(file));
+            let dir = h.join("Library/Application Support/Claude");
+            out.push(ClaudeHome {
+                config: dir.join(file),
+                logs: h.join("Library/Logs/Claude"),
+                in_use: dir.is_dir(),
+            });
         }
     } else if cfg!(windows) {
-        if let Some(a) = std::env::var_os("APPDATA") {
-            out.push(PathBuf::from(a).join("Claude").join(file));
-        }
-        // The Microsoft Store version keeps its settings in its own package folder.
         if let Some(l) = std::env::var_os("LOCALAPPDATA") {
-            if let Ok(rd) = std::fs::read_dir(PathBuf::from(l).join("Packages")) {
-                for e in rd.flatten() {
-                    if e.file_name().to_string_lossy().starts_with("Claude_") {
-                        out.push(e.path().join("LocalCache/Roaming/Claude").join(file));
-                    }
-                }
-            }
+            out.extend(msix_homes(&PathBuf::from(l).join("Packages")));
+        }
+        if let Some(a) = std::env::var_os("APPDATA") {
+            let dir = PathBuf::from(a).join("Claude");
+            out.push(ClaudeHome {
+                config: dir.join(file),
+                logs: dir.join("logs"),
+                in_use: dir.is_dir(),
+            });
         }
     } else if let Some(h) = home() {
-        out.push(h.join(".config/Claude").join(file));
+        let dir = h.join(".config/Claude");
+        out.push(ClaudeHome {
+            config: dir.join(file),
+            logs: dir.join("logs"),
+            in_use: dir.is_dir(),
+        });
+    }
+    out
+}
+
+/// Claude Desktop app packages under a Windows `Packages` folder.
+fn msix_homes(packages: &Path) -> Vec<ClaudeHome> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(packages) else {
+        return out;
+    };
+    let mut dirs: Vec<PathBuf> = rd
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .contains("claude")
+        })
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    for pkg in dirs {
+        let dir = pkg.join("LocalCache").join("Roaming").join("Claude");
+        out.push(ClaudeHome {
+            config: dir.join("claude_desktop_config.json"),
+            logs: dir.join("logs"),
+            in_use: true,
+        });
     }
     out
 }
@@ -413,41 +538,72 @@ fn exe_location_warning(exe: &Path) -> Option<String> {
 pub struct ClaudeConnectorInfo {
     /// The settings snippet to paste by hand.
     pub snippet: String,
-    /// The settings file Jotly would change.
+    /// The settings file Jotly would change (the one Claude reads).
     pub config_path: Option<String>,
+    /// Every settings file Jotly writes to.
+    pub config_paths: Vec<String>,
     /// Claude Desktop looks installed (its settings folder exists).
     pub claude_found: bool,
     /// Jotly is already in Claude Desktop's settings, pointing at this copy.
     pub added: bool,
     pub warning: Option<String>,
+    /// The last thing the connector did, from Jotly's own log ("… started by Claude").
+    pub last_used: Option<String>,
+    /// The end of Claude Desktop's log for Jotly, to show what went wrong.
+    pub claude_log: Option<String>,
 }
 
 fn current_exe() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 
+/// The settings files to write: every one Claude Desktop may read, or the
+/// usual one when Claude Desktop hasn't been installed or opened yet.
+fn claude_targets(homes: &[ClaudeHome]) -> Vec<PathBuf> {
+    let used: Vec<PathBuf> = homes
+        .iter()
+        .filter(|h| h.in_use)
+        .map(|h| h.config.clone())
+        .collect();
+    if used.is_empty() {
+        homes.last().map(|h| h.config.clone()).into_iter().collect()
+    } else {
+        used
+    }
+}
+
+/// The last lines Claude Desktop logged about Jotly, from its newest log.
+fn claude_log_tail(homes: &[ClaudeHome]) -> Option<String> {
+    homes
+        .iter()
+        .map(|h| h.logs.join(format!("mcp-server-{SERVER_NAME}.log")))
+        .filter_map(|p| {
+            let modified = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
+            Some((modified, p))
+        })
+        .max_by_key(|(m, _)| *m)
+        .and_then(|(_, p)| last_lines(&p, 12))
+}
+
 #[tauri::command]
 pub fn claude_connector_info() -> Result<ClaudeConnectorInfo, String> {
     let exe = current_exe()?;
-    let paths = claude_config_paths();
-    let found: Vec<&PathBuf> = paths
-        .iter()
-        .filter(|p| p.parent().map(|d| d.is_dir()).unwrap_or(false))
-        .collect();
+    let homes = claude_homes();
+    let targets = claude_targets(&homes);
     let snippet = serde_json::to_string_pretty(&json!({
         "mcpServers": { SERVER_NAME: server_entry(&exe) }
     }))
     .map_err(|e| e.to_string())?;
+    let claude_found = homes.iter().any(|h| h.in_use);
     Ok(ClaudeConnectorInfo {
         snippet,
-        config_path: found
-            .first()
-            .copied()
-            .or(paths.first())
-            .map(|p| p.display().to_string()),
-        claude_found: !found.is_empty(),
-        added: !found.is_empty() && found.iter().all(|p| claude_config_has(p, &exe)),
+        config_path: targets.first().map(|p| p.display().to_string()),
+        config_paths: targets.iter().map(|p| p.display().to_string()).collect(),
+        claude_found,
+        added: claude_found && targets.iter().all(|p| claude_config_has(p, &exe)),
         warning: exe_location_warning(&exe),
+        last_used: data_dir().and_then(|d| last_lines(&d.join(LOG_FILE), 1)),
+        claude_log: claude_log_tail(&homes),
     })
 }
 
@@ -458,16 +614,7 @@ pub fn claude_connector_add() -> Result<Vec<String>, String> {
     if let Some(w) = exe_location_warning(&exe) {
         return Err(w);
     }
-    let paths = claude_config_paths();
-    let mut targets: Vec<PathBuf> = paths
-        .iter()
-        .filter(|p| p.parent().map(|d| d.is_dir()).unwrap_or(false))
-        .cloned()
-        .collect();
-    if targets.is_empty() {
-        // Claude Desktop not opened yet: make the usual file so it's ready.
-        targets.extend(paths.into_iter().take(1));
-    }
+    let targets = claude_targets(&claude_homes());
     if targets.is_empty() {
         return Err("Couldn't find where Claude Desktop keeps its settings.".into());
     }
@@ -633,6 +780,70 @@ mod tests {
         assert_eq!(tags.len(), 2);
         let nbs = jotly_store::NotebookRepo::new(&conn).list().unwrap();
         assert!(nbs.iter().any(|n| n.name == "Brand New"));
+
+        // A long chat (about 5 MB, past axum's 2 MB default) is saved whole.
+        let mut long = String::new();
+        let mut i = 0;
+        while long.len() < 5 * 1024 * 1024 {
+            long.push_str(&format!(
+                "## Message {i}\n\nSome words of the chat, number {i}.\n\n"
+            ));
+            i += 1;
+        }
+        long.push_str("THE-VERY-END");
+        let (text, err) = call_tool(
+            dir.path(),
+            "save_note",
+            &json!({"title":"Long chat","content":long}),
+        );
+        assert!(!err, "{text}");
+        assert!(text.contains("words)"), "{text}");
+        let notes = jotly_store::NoteRepo::new(&conn).list().unwrap();
+        let saved = notes.iter().find(|n| n.title == "Long chat").unwrap();
+        assert!(saved.body_text.contains("Message 0"));
+        assert!(saved.body_text.contains(&format!("Message {}", i - 1)));
+        assert!(saved.body_text.contains("THE-VERY-END"));
+
+        // The connector notes what it did, never the content.
+        let log = std::fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+        assert!(log.contains("save_note ok"), "{log}");
+        assert!(!log.contains("Some words"));
+    }
+
+    #[test]
+    fn finds_claude_app_packages_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let pk = dir.path();
+        for name in [
+            "Claude_pzs8sxrjxfjjc",
+            "Anthropic.ClaudeDesktop_h6f0761",
+            "Microsoft.Paint_8wekyb3d8bbwe",
+        ] {
+            std::fs::create_dir_all(pk.join(name)).unwrap();
+        }
+        let homes = msix_homes(pk);
+        assert_eq!(homes.len(), 2);
+        assert!(homes.iter().all(|h| h.in_use));
+        assert!(homes.iter().all(|h| h
+            .config
+            .ends_with("LocalCache/Roaming/Claude/claude_desktop_config.json")));
+        // Every package Claude may read gets Jotly; the folder is made if needed.
+        let targets = claude_targets(&homes);
+        assert_eq!(targets.len(), 2);
+        let exe =
+            PathBuf::from(r"C:\Users\a\AppData\Local\Jotly by NexaSecureAI\jotly-desktop.exe");
+        for t in &targets {
+            add_to_claude_config(t, &exe).unwrap();
+            assert!(claude_config_has(t, &exe));
+        }
+
+        // Nothing installed yet: the usual file only.
+        let none = vec![ClaudeHome {
+            config: pk.join("a.json"),
+            logs: pk.join("l"),
+            in_use: false,
+        }];
+        assert_eq!(claude_targets(&none), vec![pk.join("a.json")]);
     }
 
     #[test]
