@@ -51,6 +51,8 @@ pub struct ClipState {
 pub const DEFAULT_PORT: u16 = 48613;
 /// Wrong pairing codes allowed before pairing is refused until Jotly restarts.
 pub const MAX_PAIR_FAILURES: u32 = 20;
+/// Largest note body accepted from Claude (`POST /notes`).
+pub const NOTE_BODY_LIMIT: usize = 64 * 1024 * 1024;
 const CONFIG_FILE: &str = "clipper.json";
 
 /// What is saved between launches.
@@ -200,7 +202,12 @@ pub fn router(state: ClipState) -> Router {
         .route("/pair", post(pair))
         .route("/clip", post(clip))
         .route("/notebooks", get(notebooks))
-        .route("/notes", post(create_note))
+        // Notes from Claude can be whole long chats: allow far more than
+        // axum's 2 MB default.
+        .route(
+            "/notes",
+            post(create_note).layer(axum::extract::DefaultBodyLimit::max(NOTE_BODY_LIMIT)),
+        )
         .with_state(state)
 }
 
